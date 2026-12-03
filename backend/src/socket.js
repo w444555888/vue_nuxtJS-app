@@ -1,6 +1,7 @@
 import prisma from "./prisma.js";
 import logger from "./utils/logger.js";
 import { triggerGroupStockAiReply } from "./services/groupStockAi.js";
+import { scheduleRoomMessageIndex } from "./services/chatRag/indexer.js";
 
 /**
  * Socket.IO 事件處理器
@@ -306,6 +307,7 @@ export default (io) => {
             },
           },
         });
+        scheduleRoomMessageIndex(message.id);
 
         const event = formatRoomMessageEvent(message);
 
@@ -371,6 +373,7 @@ export default (io) => {
             },
           },
         });
+        scheduleRoomMessageIndex(updatedMessage.id);
 
         const event = {
           id: updatedMessage.id,
@@ -418,6 +421,7 @@ export default (io) => {
         await prisma.message.delete({
           where: { id: messageId },
         });
+        scheduleRoomMessageIndex(messageId);
 
         const event = {
           id: messageId,

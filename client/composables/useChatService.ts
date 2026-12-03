@@ -161,6 +161,58 @@ export const useChatService = () => {
     }
   }
 
+  // 在目前群組內搜尋歷史訊息並請 AI 整理答案與來源
+  const searchRoomMessages = async (roomId: number, question: string) => {
+    try {
+      const result = await post(
+        `/api/chat/rooms/${roomId}/rag-search`,
+        { question },
+        { timeout: 60000 }
+      )
+      return {
+        success: result.success === true,
+        data: result.data || null,
+        message: result.message || ''
+      }
+    } catch (error: any) {
+      const message = error?.message || '搜尋失敗，請稍後再試'
+      return { success: false, data: null, message }
+    }
+  }
+
+  // 取得指定群聊訊息及其前後文，供歷史訊息定位使用
+  const fetchRoomMessageContext = async (roomId: number, messageId: number) => {
+    try {
+      const result = await get(`/api/chat/rooms/${roomId}/messages/${messageId}/context`)
+      const messages = result.data || []
+      const formattedMessages = messages.map((msg: any) => ({
+        id: msg.id,
+        content: msg.content,
+        imageUrl: resolveImageUrl(msg.imageUrl),
+        userId: msg.user.id,
+        username: msg.user.username,
+        avatar: msg.user.avatar,
+        replyToMessageId: msg.replyToMessageId || null,
+        replyPreview: msg.replyToMessage
+          ? {
+              id: msg.replyToMessage.id,
+              content: msg.replyToMessage.content || '',
+              imageUrl: resolveImageUrl(msg.replyToMessage.imageUrl),
+              senderId: msg.replyToMessage.user?.id,
+              senderName: msg.replyToMessage.user?.username || '未知使用者'
+            }
+          : null,
+        roomId: msg.roomId,
+        timestamp: msg.createdAt,
+        createdAt: msg.createdAt
+      }))
+
+      return { success: result.success === true, data: formattedMessages, message: result.message || '' }
+    } catch (error: any) {
+      return { success: false, data: [], message: error?.message || '載入來源訊息失敗' }
+    }
+  }
+
   // 發送聊天室消息
   const sendMessage = async (roomId: number, content: string) => {
     try {
@@ -460,6 +512,8 @@ export const useChatService = () => {
     acceptRoomInvite,
     rejectRoomInvite,
     fetchMessages,
+    searchRoomMessages,
+    fetchRoomMessageContext,
     sendMessage,
     editMessage,
     deleteMessage,

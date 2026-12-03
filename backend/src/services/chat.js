@@ -1,5 +1,7 @@
 import prisma from "../prisma.js";
 import logger from "../utils/logger.js";
+import { assertRoomMembership } from "./chatRag/access.js";
+import { scheduleRoomMessageIndex } from "./chatRag/indexer.js";
 
 const createError = (message, status = 400) => {
   const error = new Error(message);
@@ -450,7 +452,7 @@ export const sendRoomMessage = async (userId, roomId, content, imageUrl, replyTo
     }
   }
 
-  return prisma.message.create({
+  const message = await prisma.message.create({
     data: {
       content: content ? content.trim() : "",
       imageUrl: imageUrl || null,
@@ -474,9 +476,13 @@ export const sendRoomMessage = async (userId, roomId, content, imageUrl, replyTo
       },
     },
   });
+  scheduleRoomMessageIndex(message.id);
+  return message;
 };
 
-export const getRoomMessages = async (roomId) => {
+export const getRoomMessages = async (userId, roomId) => {
+  await assertRoomMembership(userId, roomId);
+
   return prisma.message.findMany({
     where: { roomId },
     include: {
@@ -497,6 +503,68 @@ export const getRoomMessages = async (roomId) => {
     orderBy: { createdAt: "asc" },
     take: 50,
   });
+};
+
+export const getRoomMessageContext = async (userId, roomId, messageId, contextSize = 25) => {
+  await assertRoomMembership(userId, roomId);
+
+  if (!Number.isInteger(messageId) || messageId <= 0) {
+    throw createError("消息不存在", 404);
+  }
+
+  const include = {
+    user: {
+      select: { id: true, username: true, avatar: true },
+    },
+    replyToMessage: {
+      select: {
+        id: true,
+        content: true,
+        imageUrl: true,
+        user: {
+          select: { id: true, username: true },
+        },
+      },
+    },
+  };
+
+  const target = await prisma.message.findFirst({
+    where: { id: messageId, roomId },
+    include,
+  });
+
+  if (!target) {
+    throw createError("消息不存在", 404);
+  }
+
+  const [olderMessages, newerMessages] = await Promise.all([
+    prisma.message.findMany({
+      where: {
+        roomId,
+        OR: [
+          { createdAt: { lt: target.createdAt } },
+          { createdAt: target.createdAt, id: { lt: target.id } },
+        ],
+      },
+      include,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: contextSize,
+    }),
+    prisma.message.findMany({
+      where: {
+        roomId,
+        OR: [
+          { createdAt: { gt: target.createdAt } },
+          { createdAt: target.createdAt, id: { gt: target.id } },
+        ],
+      },
+      include,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: contextSize,
+    }),
+  ]);
+
+  return [...olderMessages.reverse(), target, ...newerMessages];
 };
 
 export const updateRoomMessage = async (userId, roomId, messageId, content) => {
@@ -520,7 +588,7 @@ export const updateRoomMessage = async (userId, roomId, messageId, content) => {
     throw createError("消息不在此聊天室", 400);
   }
 
-  return prisma.message.update({
+  const updatedMessage = await prisma.message.update({
     where: { id: messageId },
     data: {
       content: content.trim(),
@@ -531,6 +599,8 @@ export const updateRoomMessage = async (userId, roomId, messageId, content) => {
       },
     },
   });
+  scheduleRoomMessageIndex(updatedMessage.id);
+  return updatedMessage;
 };
 
 export const deleteRoomMessage = async (userId, roomId, messageId) => {
@@ -550,9 +620,11 @@ export const deleteRoomMessage = async (userId, roomId, messageId) => {
     throw createError("消息不在此聊天室", 400);
   }
 
-  return prisma.message.delete({
+  const deletedMessage = await prisma.message.delete({
     where: { id: messageId },
   });
+  scheduleRoomMessageIndex(deletedMessage.id);
+  return deletedMessage;
 };
 
 export const getPrivateConversations = async (userId) => {

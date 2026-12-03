@@ -3,6 +3,8 @@ import { verifyToken } from "../middleware/auth.js";
 import { successResponse, errorResponse } from "../utils/responseHandler.js";
 import logger from "../utils/logger.js";
 import upload from "../middleware/upload.js";
+import { chatRagRateLimit } from "../middleware/chatRagRateLimit.js";
+import { searchRoomMessages } from "../services/chatRag/search.js";
 import {
   getUserRooms,
   createRoom,
@@ -14,6 +16,7 @@ import {
   rejectRoomInvite,
   sendRoomMessage,
   getRoomMessages,
+  getRoomMessageContext,
   updateRoomMessage,
   deleteRoomMessage,
   getPrivateConversations,
@@ -263,10 +266,44 @@ router.post("/rooms/:roomId/messages", verifyToken, async (req, res) => {
 router.get("/rooms/:roomId/messages", verifyToken, async (req, res) => {
   try {
     const roomId = parseInt(req.params.roomId, 10);
-    const messages = await getRoomMessages(roomId);
+    const messages = await getRoomMessages(req.user.id, roomId);
     return successResponse(res, messages, "獲取消息成功", 200);
   } catch (error) {
     logger.error("獲取消息失敗", { error: error.message, stack: error.stack });
+    return errorResponse(res, error, error.status || 500);
+  }
+});
+
+router.get("/rooms/:roomId/messages/:messageId/context", verifyToken, async (req, res) => {
+  try {
+    const roomId = Number.parseInt(req.params.roomId, 10);
+    const messageId = Number.parseInt(req.params.messageId, 10);
+    const messages = await getRoomMessageContext(req.user.id, roomId, messageId);
+    return successResponse(res, messages, "獲取訊息上下文成功", 200);
+  } catch (error) {
+    logger.error("獲取訊息上下文失敗", { error: error.message, stack: error.stack });
+    return errorResponse(res, error, error.status || 500);
+  }
+});
+
+router.post("/rooms/:roomId/rag-search", verifyToken, chatRagRateLimit, async (req, res) => {
+  try {
+    const roomId = Number.parseInt(req.params.roomId, 10);
+    const result = await searchRoomMessages({
+      userId: req.user.id,
+      roomId,
+      question: req.body?.question,
+    });
+
+    return successResponse(res, result, "聊天室語意搜尋完成", 200);
+  } catch (error) {
+    logger.error(`[CHAT_RAG_SEARCH] ${JSON.stringify({
+      outcome: "error",
+      roomId: req.params.roomId,
+      userId: req.user?.id,
+      error: error.message,
+      stack: error.stack,
+    })}`);
     return errorResponse(res, error, error.status || 500);
   }
 });

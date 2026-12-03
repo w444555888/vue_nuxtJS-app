@@ -2,6 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import prisma from "../prisma.js";
 import logger from "../utils/logger.js";
+import { scheduleRoomMessageIndex } from "./chatRag/indexer.js";
 import { GEMINI_MODEL, isTransientGeminiOverload } from "../ai/core/gemini.js";
 import { extractSymbol } from "../ai/stock/intent.js";
 import {
@@ -88,6 +89,7 @@ const saveBotMessage = async (botUserId, roomId, content, imageUrl = null) => {
       },
     },
   });
+  scheduleRoomMessageIndex(botMessage.id);
   return botMessage;
 };
 

@@ -7,6 +7,9 @@
         <p class="chat-subtitle">{{ room.description }}</p>
       </div>
       <div class="header-right">
+        <button type="button" class="btn-rag-search" title="搜尋這個群組的歷史訊息" @click="openRagSearch">
+          AI 搜尋
+        </button>
         <span class="member-count" @click="showMembersModal = true" title="點擊查看成員">
           <div class="members-avatars">
             <img 
@@ -37,6 +40,7 @@
         <div 
           v-for="msg in messages" 
           :key="msg.id" 
+          :data-message-id="msg.id"
           :class="['message-item', { own: msg.userId === props.currentUserId }]"
           @contextmenu.prevent="(event) => showContextMenu(event, msg)"
         >
@@ -131,6 +135,80 @@
       </div>
       <template #actions>
         <button @click="showMembersModal = false" class="btn-secondary">關閉</button>
+      </template>
+    </Modal>
+
+    <!-- 群組歷史訊息語意搜尋 -->
+    <Modal
+      class="rag-search-modal"
+      :show="showRagSearchModal"
+      title=" "
+      @update:show="(value) => value ? showRagSearchModal = true : closeRagSearch()"
+    >
+      <div class="rag-search-content">
+        <p class="rag-search-hint">
+          搜尋範圍只包含「{{ room.name }}」中已建立索引的文字訊息。搜尋會使用 Gemini 額度。
+        </p>
+        <form class="rag-search-form" @submit.prevent="handleRagSearch">
+          <label for="rag-search-question">你想找什麼？</label>
+          <textarea
+            id="rag-search-question"
+            v-model="ragSearchQuestion"
+            class="rag-search-textarea"
+            maxlength="500"
+            placeholder="例如：上次大家決定的會議時間是什麼？"
+            :disabled="isRagSearching"
+            required
+          />
+          <div class="rag-search-form-footer">
+            <span>{{ ragSearchQuestion.length }}/500</span>
+            <button
+              type="submit"
+              class="btn-primary"
+              :disabled="isRagSearching || !ragSearchQuestion.trim()"
+            >
+              {{ isRagSearching ? '搜尋中…' : '開始搜尋' }}
+            </button>
+          </div>
+        </form>
+
+        <div v-if="isRagSearching" class="rag-search-loading" role="status" aria-live="polite">
+          正在搜尋已索引訊息並整理答案，請稍候…
+        </div>
+        <p v-else-if="ragSearchError" class="rag-search-error" role="alert">
+          {{ ragSearchError }}
+        </p>
+        <section v-else-if="ragSearchAnswer" class="rag-search-result" aria-live="polite">
+          <h3>AI 整理的答案</h3>
+          <p class="rag-search-answer">{{ ragSearchAnswer }}</p>
+          <div v-if="ragSearchSources.length" class="rag-search-sources">
+            <h4>參考訊息</h4>
+            <article
+              v-for="source in ragSearchSources"
+              :key="source.messageId"
+              class="rag-search-source"
+            >
+              <button
+                type="button"
+                class="rag-search-source-button"
+                :aria-label="`跳到 ${source.username} 的訊息 ${source.messageId}`"
+                @click="jumpToRagSource(source)"
+              >
+                <div class="rag-search-source-meta">
+                  <strong>{{ source.username }}</strong>
+                  <span>訊息 #{{ source.messageId }}</span>
+                  <time>{{ formatTime(source.createdAt) }}</time>
+                </div>
+                <p>{{ source.content }}</p>
+                <span class="rag-search-source-action">點擊查看原訊息</span>
+              </button>
+            </article>
+          </div>
+          <p v-else class="rag-search-no-sources">沒有可顯示的來源訊息。</p>
+        </section>
+      </div>
+      <template #actions>
+        <button type="button" class="btn-secondary" @click="closeRagSearch">關閉</button>
       </template>
     </Modal>
 
@@ -255,6 +333,14 @@ interface Room {
   }>
 }
 
+interface RagSearchSource {
+  messageId: number
+  username: string
+  createdAt: string
+  content: string
+  similarity: number
+}
+
 const props = defineProps<{
   room: Room
   currentUserId: number
@@ -285,6 +371,15 @@ const showEditModal = ref(false)
 const editingContent = ref('')
 const editingMessage = ref<Message | null>(null)
 const showMembersModal = ref(false)
+const showRagSearchModal = ref(false)
+const ragSearchQuestion = ref('')
+const ragSearchAnswer = ref('')
+const ragSearchSources = ref<RagSearchSource[]>([])
+const ragSearchError = ref('')
+const isRagSearching = ref(false)
+const ragSearchRequestId = ref(0)
+let ragSourceHighlightTimer: ReturnType<typeof setTimeout> | null = null
+let highlightedMessageElement: HTMLElement | null = null
 const mediaInputRef = ref<HTMLInputElement | null>(null)
 const {
   replyTarget,
@@ -311,6 +406,103 @@ const {
 
 const chatService = useChatService()
 const chatCache = useChatCache()
+
+const openRagSearch = () => {
+  ragSearchRequestId.value += 1
+  ragSearchQuestion.value = ''
+  ragSearchAnswer.value = ''
+  ragSearchSources.value = []
+  ragSearchError.value = ''
+  isRagSearching.value = false
+  showRagSearchModal.value = true
+}
+
+const closeRagSearch = () => {
+  ragSearchRequestId.value += 1
+  showRagSearchModal.value = false
+  isRagSearching.value = false
+}
+
+const handleRagSearch = async () => {
+  const question = ragSearchQuestion.value.trim()
+  if (!question || isRagSearching.value) return
+
+  const roomId = props.room.id
+  const requestId = ++ragSearchRequestId.value
+  isRagSearching.value = true
+  ragSearchError.value = ''
+  ragSearchAnswer.value = ''
+  ragSearchSources.value = []
+
+  try {
+    const result = await chatService.searchRoomMessages(roomId, question)
+    if (requestId !== ragSearchRequestId.value || roomId !== props.room.id) return
+
+    if (!result.success || !result.data) {
+      ragSearchError.value = result.message || '搜尋失敗，請稍後再試。'
+      return
+    }
+
+    ragSearchAnswer.value = result.data.answer || '目前沒有可用的回答。'
+    ragSearchSources.value = Array.isArray(result.data.sources) ? result.data.sources : []
+  } catch (error) {
+    if (requestId !== ragSearchRequestId.value) return
+    ragSearchError.value = (error as Error)?.message || '搜尋失敗，請稍後再試。'
+  } finally {
+    if (requestId === ragSearchRequestId.value) {
+      isRagSearching.value = false
+    }
+  }
+}
+
+const jumpToRagSource = async (source: RagSearchSource) => {
+  const messageId = Number(source.messageId)
+  const roomId = Number(props.room.id)
+  if (!Number.isInteger(messageId) || messageId <= 0) return
+
+  closeRagSearch()
+
+  if (!chatStore.hasRoomMessage(roomId, messageId)) {
+    const result = await chatService.fetchRoomMessageContext(roomId, messageId)
+    if (roomId !== Number(props.room.id)) return
+    if (!result.success || !Array.isArray(result.data)) {
+      message.error(result.message || '載入來源訊息失敗。')
+      return
+    }
+
+    const mergedMessages = new Map<number, Message>()
+    const allMessages = [...messages.value, ...result.data] as Message[]
+    allMessages.forEach((item) => {
+      const id = Number(item.id)
+      if (Number.isInteger(id) && id > 0) {
+        mergedMessages.set(id, item)
+      }
+    })
+    applyRoomSnapshot([...mergedMessages.values()])
+  }
+
+  await nextTick()
+  const target = messagesListRef.value?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)
+  if (!target) {
+    message.info('找到了來源，但目前無法在聊天列表中定位。')
+    return
+  }
+
+  target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+  if (ragSourceHighlightTimer) {
+    clearTimeout(ragSourceHighlightTimer)
+  }
+  highlightedMessageElement?.classList.remove('rag-source-highlight')
+  target.classList.add('rag-source-highlight')
+  highlightedMessageElement = target
+  ragSourceHighlightTimer = setTimeout(() => {
+    highlightedMessageElement?.classList.remove('rag-source-highlight')
+    highlightedMessageElement = null
+    ragSourceHighlightTimer = null
+  }, 2500)
+}
+
 const {
   initSocket,
   joinRoom,
@@ -696,6 +888,14 @@ onUpdated(() => {
 
 // 組件卸載時清理 Socket
 onUnmounted(() => {
+  ragSearchRequestId.value += 1
+  if (ragSourceHighlightTimer) {
+    clearTimeout(ragSourceHighlightTimer)
+    ragSourceHighlightTimer = null
+  }
+  highlightedMessageElement?.classList.remove('rag-source-highlight')
+  highlightedMessageElement = null
+
   if (joinedRoomId.value) {
     leaveRoom(joinedRoomId.value)
   }
@@ -733,6 +933,18 @@ onUnmounted(() => {
 
 // 監控房間變化，重新加載消息
 watch(() => props.room.id, async (_, oldRoomId) => {
+  closeRagSearch()
+  if (ragSourceHighlightTimer) {
+    clearTimeout(ragSourceHighlightTimer)
+    ragSourceHighlightTimer = null
+  }
+  highlightedMessageElement?.classList.remove('rag-source-highlight')
+  highlightedMessageElement = null
+  ragSearchQuestion.value = ''
+  ragSearchAnswer.value = ''
+  ragSearchSources.value = []
+  ragSearchError.value = ''
+
   if (oldRoomId) {
     leaveRoom(oldRoomId)
   }
@@ -855,6 +1067,200 @@ watch(() => props.room.id, async (_, oldRoomId) => {
   }
 }
 
+.btn-rag-search {
+  border: 1px solid rgba(102, 126, 234, 0.24);
+  border-radius: 999px;
+  padding: 8px 14px;
+  background: #f1f3ff;
+  color: #5362bd;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.2s ease, transform 0.2s ease;
+
+  &:hover {
+    background: #e5e9ff;
+    transform: translateY(-1px);
+  }
+}
+
+.rag-search-modal :deep(.modal-content) {
+  width: min(680px, calc(100vw - 32px));
+  max-width: 680px;
+  max-height: min(82vh, 760px);
+}
+
+.rag-search-hint {
+  margin: 0 0 16px;
+  color: #687087;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rag-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+
+  label {
+    color: #30364a;
+    font-size: 14px;
+    font-weight: 700;
+  }
+}
+
+.rag-search-textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid #d9deef;
+  border-radius: 10px;
+  padding: 12px 14px;
+  color: #252a3a;
+  font: inherit;
+  line-height: 1.5;
+
+  &:focus {
+    outline: none;
+    border-color: #667eea;
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.12);
+  }
+
+  &:disabled {
+    background: #f6f7fa;
+  }
+}
+
+.rag-search-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #8a90a1;
+  font-size: 12px;
+
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+
+.rag-search-loading,
+.rag-search-error {
+  margin-top: 18px;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.rag-search-loading {
+  background: #f3f5ff;
+  color: #5362bd;
+}
+
+.rag-search-error {
+  background: #fff2f0;
+  color: #b42318;
+}
+
+.rag-search-result {
+  margin-top: 20px;
+
+  h3,
+  h4 {
+    margin: 0 0 10px;
+    color: #30364a;
+    font-size: 15px;
+    font-weight: 700;
+  }
+}
+
+.rag-search-answer {
+  margin: 0;
+  border-left: 3px solid #667eea;
+  border-radius: 0 10px 10px 0;
+  padding: 12px 14px;
+  background: #f5f6ff;
+  color: #30364a;
+  font-size: 14px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rag-search-sources {
+  margin-top: 18px;
+}
+
+.rag-search-source {
+  margin-top: 8px;
+  border: 1px solid #e8eaf2;
+  border-radius: 10px;
+  padding: 0;
+  background: #fff;
+  overflow: hidden;
+}
+
+.rag-search-source-button {
+  display: block;
+  width: 100%;
+  padding: 11px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s ease;
+
+  &:hover {
+    background: #f7f8ff;
+  }
+
+  &:focus-visible {
+    outline: 2px solid #667eea;
+    outline-offset: -2px;
+  }
+
+  p {
+    margin: 7px 0 0;
+    color: #53596b;
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.rag-search-source-action {
+  display: block;
+  margin-top: 8px;
+  color: #5362bd;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rag-search-source-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  color: #81879a;
+  font-size: 12px;
+
+  strong {
+    color: #5362bd;
+  }
+}
+
+.rag-search-no-sources {
+  margin: 10px 0 0;
+  color: #81879a;
+  font-size: 13px;
+}
+
 /* 消息容器 */
 .messages-container {
   flex: 1;
@@ -952,6 +1358,13 @@ watch(() => props.room.id, async (_, oldRoomId) => {
   gap: 12px;
   align-items: flex-end;
   animation: slideIn 0.3s ease;
+  transition: background 0.25s ease, box-shadow 0.25s ease;
+
+  &.rag-source-highlight {
+    border-radius: 12px;
+    background: rgba(102, 126, 234, 0.08);
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.42);
+  }
 
   &.own {
     flex-direction: row-reverse;
@@ -1215,6 +1628,32 @@ watch(() => props.room.id, async (_, oldRoomId) => {
 .creator-badge :deep(svg) {
   width: 14px;
   height: 14px;
+}
+
+@media (max-width: 640px) {
+  .chat-header {
+    padding: 12px;
+  }
+
+  .header-right {
+    gap: 6px;
+  }
+
+  .member-count {
+    gap: 4px;
+    padding: 4px;
+    font-size: 12px;
+  }
+
+  .btn-rag-search {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .btn-icon-small {
+    width: 30px;
+    height: 30px;
+  }
 }
 
 /* 右鍵菜單 */

@@ -41,6 +41,7 @@ model ChatRoom {
   members     ChatRoomMember[]
   invites     ChatRoomInvite[]
   messages    Message[]
+  messageEmbeddings ChatMessageEmbedding[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -93,10 +94,24 @@ model Message {
   room      ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
   replyToMessage Message? @relation("MessageReplies", fields: [replyToMessageId], references: [id], onDelete: SetNull)
   replies   Message[] @relation("MessageReplies")
+  embedding ChatMessageEmbedding?
 
   createdAt DateTime @default(now())
 
   @@index([replyToMessageId])
+}
+
+model ChatMessageEmbedding {
+  messageId   Int      @id
+  roomId      Int
+  contentHash String   @db.VarChar(64)
+  embedding   Unsupported("vector(768)")
+  embeddedAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  message Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  room    ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+
+  @@index([roomId])
 }
 
 // 好友請求模型
