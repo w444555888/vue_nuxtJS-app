@@ -4,8 +4,11 @@ import prisma from "../../prisma.js";
 import logger from "../../utils/logger.js";
 import { getChatRagEmbeddings } from "./embeddings.js";
 
-const queuedMessageIds = new Set();
-const processingMessageIds = new Set();
+
+// 待處理：此訊息有尚未接手的索引要求；每輪開始時移除，新要求到來時再加入。
+const pendingIndexMessageIds = new Set();
+// 處理中：此訊息已有處理者，避免同一 ID 重複開工；整個處理流程結束時移除。
+const activeIndexMessageIds = new Set();
 
 const hashContent = (content) => createHash("sha256").update(content, "utf8").digest("hex");
 
@@ -15,6 +18,7 @@ export const syncRoomMessageEmbedding = async (messageId) => {
     select: { id: true, roomId: true, content: true },
   });
 
+  // 索引資料清理，避免空白訊息留下過時向量
   if (!message || !message.content?.trim()) {
     await prisma.$executeRaw(Prisma.sql`
       DELETE FROM "ChatMessageEmbedding" WHERE "messageId" = ${messageId}
@@ -59,36 +63,37 @@ export const syncRoomMessageEmbedding = async (messageId) => {
   return true;
 };
 
-const processMessageIndex = async (messageId) => {
-  if (processingMessageIds.has(messageId)) {
-    queuedMessageIds.add(messageId);
-    return;
-  }
 
-  processingMessageIds.add(messageId);
+const processPendingMessageIndex = async (messageId) => {
+  activeIndexMessageIds.add(messageId);
   try {
-    do {
-      queuedMessageIds.delete(messageId);
+    while (pendingIndexMessageIds.has(messageId)) {
+      pendingIndexMessageIds.delete(messageId);
       try {
         await syncRoomMessageEmbedding(messageId);
       } catch (error) {
         logger.warn("RAG 訊息索引失敗", { messageId, error: error.message });
       }
-    } while (queuedMessageIds.has(messageId));
-  } finally {
-    processingMessageIds.delete(messageId);
-    if (queuedMessageIds.has(messageId)) {
-      void processMessageIndex(messageId);
     }
+  } finally {
+    activeIndexMessageIds.delete(messageId);
   }
 };
 
-/** 排入記憶體工作佇列，不阻塞聊天室訊息 API；失敗可由回填工作補索引。 */
+/**
+ * 索引要求入口：先記錄待處理要求，該訊息尚無處理者時才啟動。
+ * 不等待索引完成；同一程序內，不同訊息可並行，同一訊息同時只由一個處理者負責。
+ * 同一訊息處理期間收到的新要求會合併，由原處理者在下一輪重新檢查最新內容。
+ * 待處理標記僅存在記憶體，程序重啟後會消失。
+ * 索引失敗不會在此自動重試，需再次觸發索引或另行回填。
+ */
 export const scheduleRoomMessageIndex = (messageId) => {
   if (process.env.CHAT_RAG_ENABLED !== "true") return;
   if (!Number.isInteger(messageId) || messageId <= 0) return;
-  queuedMessageIds.add(messageId);
-  if (!processingMessageIds.has(messageId)) {
-    void processMessageIndex(messageId);
-  }
+
+  pendingIndexMessageIds.add(messageId);
+  if (activeIndexMessageIds.has(messageId)) return;
+
+  // 啟動非同步工作但不 await
+  void processPendingMessageIndex(messageId);
 };
