@@ -81,19 +81,16 @@ const processPendingMessageIndex = async (messageId) => {
 };
 
 /**
- * 索引要求入口：先記錄待處理要求，該訊息尚無處理者時才啟動。
- * 不等待索引完成；同一程序內，不同訊息可並行，同一訊息同時只由一個處理者負責。
- * 同一訊息處理期間收到的新要求會合併，由原處理者在下一輪重新檢查最新內容。
- * 待處理標記僅存在記憶體，程序重啟後會消失。
- * 索引失敗不會在此自動重試，需再次觸發索引或另行回填。
+ *這則訊息需要更新搜尋用的向量索引
  */
 export const scheduleRoomMessageIndex = (messageId) => {
   if (process.env.CHAT_RAG_ENABLED !== "true") return;
   if (!Number.isInteger(messageId) || messageId <= 0) return;
 
+  // 記錄要求
   pendingIndexMessageIds.add(messageId);
+  // 已有人處理就不另開
   if (activeIndexMessageIds.has(messageId)) return;
-
   // 啟動非同步工作但不 await
   void processPendingMessageIndex(messageId);
 };
