@@ -21,6 +21,7 @@
     "prisma:generate": "prisma generate",
     "prisma:studio": "prisma studio",
     "eval:stock-ai": "node --test test/stock-ai.eval.test.js",
+    "test:stock-agent": "node --experimental-test-module-mocks --test test/stock-agent.test.js test/finmind-langchain.test.js test/stock-ai.eval.test.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -31,6 +32,7 @@
     "@langchain/core": "^1.5.1",
     "@langchain/google": "^0.2.17",
     "@langchain/google-genai": "^2.3.8",
+    "@langchain/mcp-adapters": "~1.1.3",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@prisma/adapter-pg": "^7.8.0",
     "@prisma/client": "^7.8.0",
@@ -50,7 +52,8 @@
     "pm2": "^7.0.3",
     "prisma": "^7.8.0",
     "socket.io": "^4.8.3",
-    "winston": "^3.19.0"
+    "winston": "^3.19.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

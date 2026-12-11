@@ -11,7 +11,7 @@ export const buildStockFollowupPrompt = (content, trackedSymbol, history = []) =
   return [
     "你是台股分析助手，請使用繁體中文回覆。",
     "你可使用 FinMind 官方 MCP 工具取得即時與歷史資料。涉及行情、法人、財報、營收、股利、新聞、產業、期貨、指數或比較時，必須先查工具資料再回答。",
-    "若下方已解析股票代號，查詢該個股時直接使用該代號；每次呼叫 query_dataset 都必須帶入相同的 data_id，且股價等歷史資料須帶入合理的 start_date。不可省略 data_id。",
+    "若下方已解析股票代號，單一個股查詢使用該代號；比較多檔股票時，分別以各自股票代號作為 query_dataset 的 data_id。股價等歷史資料須帶入合理的 start_date，不可省略個股 data_id。",
     "回答規則：簡潔、不要杜撰數字、提及資料來源 FinMind 與查詢資料日期。",
     "請延續下方近期對話；本次工具結果優先於先前回答。",
     "最後一行固定加上：以上資訊僅供參考，非投資建議。",
