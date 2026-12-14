@@ -28,10 +28,18 @@ const SYSTEM_PROMPT = [
  * @param {Array} options.tools - 可用的工具列表
  * @param {object} options.metrics - 用於統計的指標
  * @param {AbortSignal} options.signal - 中止信號
+ * @returns {Promise<string>} - 子代理研究結果的 JSON 字串
+ * 檢查任務數：目前最多兩項並行，整輪最多四項。
+   建立子 Agent：使用官方 createAgent()。
+   只傳指定任務：不給主對話歷史，因此上下文分開。
+   只給 FinMind 工具：不給委派工具，因此不能再委派。
+   等待研究結束：使用 JavaScript 的 Promise.allSettled()。
+   回傳摘要與成功／失敗狀態。
  */
 export const createStockDelegationTool = ({ model, tools, metrics, signal }) => {
   let activeTasks = 0;
   return tool(async ({ tasks }) => {
+    // 檢查任務數：目前最多兩項並行，累積委派的任務最多四項。
     if (activeTasks + tasks.length > STOCK_AGENT_LIMITS.parallelTasks ||
         metrics.delegatedTasks + tasks.length > STOCK_AGENT_LIMITS.delegatedTasks) {
       throw stockAgentLimitError("股票研究委派已達並行或總任務上限");
@@ -49,7 +57,16 @@ export const createStockDelegationTool = ({ model, tools, metrics, signal }) => 
         });
         const result = await worker.invoke({
           messages: [{ role: "user", content: `研究日期：${new Date().toISOString().slice(0, 10)}\n股票代號：${symbol}\n指定任務：${task}` }],
-        }, { signal, recursionLimit: STOCK_AGENT_LIMITS.recursionLimit });
+        }, {
+          // 共用主代理的中止訊號，不為每個子代理重新計時。
+          signal,
+          // 限制執行圖的步數，不是模型或工具的呼叫次數。
+          recursionLimit: STOCK_AGENT_LIMITS.recursionLimit,
+          // 以下資訊供 callbacks／LangSmith 追蹤使用，不會自動啟用追蹤或印出日誌。
+          runName: "stock-research-worker", // 辨識這次子研究員的執行。
+          tags: ["stock", "subagent"], // 依股票研究／子代理分類追蹤紀錄。
+          metadata: { symbol }, // 記錄本項股票代號，不作為模型提示詞或查詢參數。
+        });
         return { symbol, summary: extractStockAgentText(result).slice(0, 2500) };
       }));
       return JSON.stringify(results.map((result, index) => result.status === "fulfilled"
@@ -97,7 +114,9 @@ export const runStockAgent = async ({ content, effectiveSymbol, history = [], ob
   try {
     const model = createStockModel();
     const tools = await getFinMindLangChainTools();
+    // 建立時間限制 2 分鐘
     const signal = AbortSignal.timeout(STOCK_AGENT_LIMITS.timeoutMs);
+    //  建立委派研究工具
     const delegate = createStockDelegationTool({ model, tools, metrics, signal });
     const agent = createAgent({
       model,

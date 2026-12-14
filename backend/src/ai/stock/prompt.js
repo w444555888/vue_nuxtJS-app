@@ -7,6 +7,14 @@ const formatStockSessionHistory = (history = []) => {
     .join("\n");
 };
 
+
+/**
+ * 
+ * @param {string} content - 使用者的股票問題
+ * @param {string} trackedSymbol - 追蹤的股票代號
+ * @param {Array} history - 對話歷史
+ * @returns {string} - 組裝好的追蹤提示詞
+ */
 export const buildStockFollowupPrompt = (content, trackedSymbol, history = []) => {
   return [
     "你是台股分析助手，請使用繁體中文回覆。",
