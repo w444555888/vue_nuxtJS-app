@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { CHAT_RAG_EMBEDDING_DIMENSIONS, getChatRagEmbeddings } from "./embeddings.js";
+import { CHAT_RAG_EMBEDDING_DIMENSIONS, getChatRagEmbeddings } from "../../src/ai/chatRag/embeddings.js";
 
 try {
   const vector = await getChatRagEmbeddings().embedQuery("測試群組聊天室語意搜尋");

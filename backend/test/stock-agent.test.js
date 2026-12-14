@@ -34,7 +34,7 @@ const finmind = tool(async (args) => toolScript(args), {
   description: "離線 FinMind 查詢",
   schema: z.object({ data_id: z.string() }),
 });
-mock.module("../src/ai/tools/finmind.js", {
+mock.module("../src/ai/stock/tools/finmind.js", {
   namedExports: {
     getFinMindLangChainTools: async () => { discoveryCalls += 1; return [finmind]; },
   },

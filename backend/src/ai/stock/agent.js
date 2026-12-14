@@ -1,8 +1,8 @@
 import { createAgent, todoListMiddleware, tool } from "langchain";
 import * as z from "zod";
-import { getFinMindLangChainTools } from "../tools/finmind.js";
+import { getFinMindLangChainTools } from "./tools/finmind.js";
 import { buildStockFollowupPrompt } from "./prompt.js";
-import { validateStockInput, validateStockOutput } from "../guardrails/stockGuardrails.js";
+import { validateStockInput, validateStockOutput } from "./guardrails.js";
 import {
   STOCK_AGENT_LIMITS, createStockModel, createStockMetrics, createStockMiddleware,
   extractStockAgentText, getStockErrorStatus, notifyStockObservability, stockAgentLimitError,

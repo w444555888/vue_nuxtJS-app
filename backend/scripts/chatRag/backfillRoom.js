@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { Prisma } from "@prisma/client";
-import prisma from "../../prisma.js";
-import { syncRoomMessageEmbedding } from "./indexer.js";
+import prisma from "../../src/prisma.js";
+import { syncRoomMessageEmbedding } from "../../src/services/chatRag/indexer.js";
 
 const readFlag = (name) => {
   const index = process.argv.indexOf(name);
@@ -13,7 +13,7 @@ const limit = Number(readFlag("--limit") || 25);
 const apply = process.argv.includes("--apply");
 
 if (!Number.isInteger(roomId) || roomId <= 0 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
-  console.error("用法：node src/services/chatRag/backfillRoom.js --room-id <ID> [--limit 1-100] [--apply]");
+  console.error("用法：node scripts/chatRag/backfillRoom.js --room-id <ID> [--limit 1-100] [--apply]");
   process.exitCode = 1;
 } else {
   try {

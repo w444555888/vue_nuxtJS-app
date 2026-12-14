@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { invokeChatRagModel } from "./model.js";
+import { invokeChatRagModel } from "../../src/ai/chatRag/model.js";
 
 try {
   const answer = await invokeChatRagModel("請只回覆：Gemini LangChain 測試成功");

@@ -20,7 +20,7 @@ export const useAiService = () => {
         return { 
           success: false, 
           error: '消息過長',
-          message: '消息不能超過 1000 個字符'
+          message: '訊息長度不能超過 1000 個字元'
         }
       }
 

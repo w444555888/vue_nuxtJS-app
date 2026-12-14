@@ -21,7 +21,7 @@ const client = {
   },
 };
 mock.module("../mcp/client.js", { namedExports: { getMCPClient: async () => { connections += 1; return client; } } });
-const { getFinMindLangChainTools } = await import("../src/ai/tools/finmind.js");
+const { getFinMindLangChainTools } = await import("../src/ai/stock/tools/finmind.js");
 const { isRetryableStockError } = await import("../src/ai/stock/runtime.js");
 after(() => mock.restoreAll());
 

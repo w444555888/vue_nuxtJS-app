@@ -66,7 +66,8 @@ const toHttpStatus = (value) => {
 // error.name    -> ApiError
 // error.message -> 錯誤訊息
 // error.status  -> HTTP Status
-const parseGeminiError = (error) => {
+// 共用核心統一解析；各功能自行決定使用者文案。
+export const parseGeminiError = (error) => {
   const rawMessage =
     error instanceof Error
       ? error.message

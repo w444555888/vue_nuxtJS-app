@@ -1,5 +1,5 @@
 import { ChatGoogle } from "@langchain/google/node";
-import { GEMINI_MODEL } from "../../ai/core/gemini.js";
+import { GEMINI_MODEL } from "../core/gemini.js";
 
 let chatModel;
 

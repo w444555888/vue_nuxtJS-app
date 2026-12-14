@@ -1,5 +1,5 @@
 import { loadMcpTools } from "@langchain/mcp-adapters";
-import { getMCPClient } from "../../../mcp/client.js";
+import { getMCPClient } from "../../../../mcp/client.js";
 
 let toolsPromise;
 

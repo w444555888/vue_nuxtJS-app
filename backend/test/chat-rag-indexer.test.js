@@ -14,7 +14,7 @@ const warn = mock.fn();
 mock.module(new URL("../src/prisma.js", import.meta.url).href, {
   defaultExport: { message: { findUnique }, $queryRaw: queryRaw, $executeRaw: executeRaw },
 });
-mock.module(new URL("../src/services/chatRag/embeddings.js", import.meta.url).href, {
+mock.module(new URL("../src/ai/chatRag/embeddings.js", import.meta.url).href, {
   namedExports: { getChatRagEmbeddings: () => ({ embedDocuments }) },
 });
 mock.module(new URL("../src/utils/logger.js", import.meta.url).href, { defaultExport: { warn } });

@@ -17,58 +17,48 @@
 | 能力 | 本專案現況 | 對應模組/位置 | 狀態 |
 |---|---|---|---|
 | 共用 LLM | Gemini 文字生成與重試 | `src/ai/core/gemini.js` | 已具備基礎 |
-| MCP 工具 | FinMind MCP → Gemini Tool | `src/ai/tools/finmind.js`、`mcp/client.js` | 已具備 |
+| MCP 工具 | FinMind MCP → LangChain Tool | `src/ai/stock/tools/finmind.js`、`mcp/client.js` | 已具備 |
 | 股票意圖 | 關鍵字與代號解析 | `src/ai/stock/intent.js` | 已具備 |
 | 股票觸發 | 判斷何時呼叫 Agent | `src/ai/stock/trigger.js` | 已具備 |
 | 股票 Prompt | 資料來源與免責規則 | `src/ai/stock/prompt.js` | 已具備 |
 | 股票 Session | 追蹤代號與近期問答 | `src/ai/stock/session.js` | 已具備 |
 | 股票 Agent | MCP 工具呼叫與回答編排 | `src/ai/stock/agent.js` | 已具備雛形 |
 | 群組聊天室整合 | Bot帳號、訊息持久化、Socket推送 | `src/services/groupStockAi.js` | 已具備 |
-| 客服 AI | 獨立聊天助手 | `src/ai/agents/customerService.js` | 已具備 |
+| 客服 AI | 獨立聊天助手、Prompt 與 Fallback | `src/ai/customerService/index.js`、`prompt.js`、`fallback.js` | 已具備 |
 | 自動評估 | 固定題庫驗證意圖、Prompt | `test/stock-ai.eval.test.js` | 已具備 |
 | 可觀測性 | Winston 記錄 LLM 延遲、Token、錯誤 | `src/ai/core/gemini.js`、`src/services/groupStockAi.js` | 已具備基礎 |
-| 安全護欄 | 股票輸入與輸出檢查 | `src/ai/guardrails/stockGuardrails.js` | 基礎版，待擴充 |
-| RAG | 目前使用 MCP 即時資料，尚無長期文件索引 | 未落地向量資料庫 | 可按需加入 |
+| 安全護欄 | 股票輸入與輸出檢查 | `src/ai/stock/guardrails.js` | 基礎版，待擴充 |
+| Chat RAG | 群聊訊息向量索引與語意搜尋；與股票即時查詢分離 | `src/ai/chatRag/`、`src/services/chatRag/` | 已具備，需啟用 pgvector 與環境設定 |
 | Fine-tuning | 未微調模型，統一使用雲端模型 API | 不建議在當前階段做 | 待產品資料成熟後評估 |
 
-## 3. 建議目標目錄
+## 3. 目前採用的功能分層目錄
 
 ```text
 backend/src/ai/
   core/
-    provider.js          # Gemini/OpenAI 等模型供應商介面
-    model-router.js      # 依任務、成本、延遲選擇模型
-    telemetry.js         # Trace、Token、成本、延遲統計
-  agents/
-    stock-agent.js       # 股票 Agent編排
-    customer-agent.js    # 客服 Agent編排
-  guardrails/
-    input.js             # Prompt injection、長度、敏感資訊、指令限制
-    output.js            # 禁止杜撰、來源檢查、免責、格式檢查
-    policies.js          # 投資、個資與操作政策
-  rag/
-    chunker.js           # 公司規章、財報、研究報告切片
-    embeddings.js        # 向量化介面
-    retriever.js         # pgvector/Pinecone/Qdrant檢索介面
-  tools/
-    finmind.js           # FinMind MCP工具適配器
-    chat-tools.js        # 聊天室既有資料工具
-  evals/
-    datasets/            # 固定題庫與回歸案例
-    judges.js            # LLM-as-a-Judge
-    runners/             # Node test / Promptfoo runner
-  prompts/
-    stock.prompt.js
-    customer.prompt.js
-  sessions/
-    room-session-store.js
-  llmops/
-    trace-store.js
-    cost-policy.js
-    redaction.js
+    gemini.js            # SDK 呼叫、共用錯誤解析、重試與統計
+  customerService/
+    index.js             # 客服入口
+    prompt.js            # 客服提示詞
+    fallback.js          # 客服替代回覆
+  chatRag/
+    embeddings.js        # 聊天訊息向量模型
+    model.js             # RAG 回答模型
+  stock/
+    agent.js             # LangChain 主／子 Agent
+    runtime.js           # 模型、middleware、重試與預算
+    guardrails.js        # 股票專用護欄
+    prompt.js            # 股票提示詞
+    session.js           # 房間近期會話
+    chart.js             # 確定性 K 線圖流程
+    intent.js
+    trigger.js
+    index.js
+    tools/
+      finmind.js         # FinMind MCP 工具適配器
 ```
 
-短期不必一次導入完整目錄；優先抽出 Guardrails、Telemetry 與 Agent Runtime，降低現有股票流程的耦合。
+`services/groupStockAi.js` 與 `services/chatRag/` 保留業務協調、權限與資料庫流程。AI 模組依功能集中，只有真正跨功能的能力放入 `core`；未實作的模型路由、LLMOps 等不建立空殼目錄。
 
 ## 4. Runtime 流程
 

@@ -2,8 +2,8 @@ import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma.js";
 import logger from "../../utils/logger.js";
-import { invokeChatRagModel } from "./model.js";
-import { getChatRagEmbeddings } from "./embeddings.js";
+import { invokeChatRagModel } from "../../ai/chatRag/model.js";
+import { getChatRagEmbeddings } from "../../ai/chatRag/embeddings.js";
 import { assertRoomMembership } from "./access.js";
 
 const MAX_SOURCES = 5;

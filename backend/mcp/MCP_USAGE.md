@@ -2,7 +2,7 @@
 
 ## 架構
 
-本專案使用 FinMind 官方 `finmind-mcp`，由 Gemini SDK 透過 MCP stdio 連線自動呼叫工具。
+本專案使用 FinMind 官方 `finmind-mcp`，由 LangChain 股票 Agent 搭配 Gemini 模型，透過 MCP stdio 連線呼叫工具。
 
 聊天室訊息
 -> `src/socket.js`
@@ -10,11 +10,11 @@
 -> `src/ai/stock/trigger.js`（觸發股票 Agent）
 -> `src/ai/stock/session.js`（房間 Session與追問脈絡）
 -> `src/ai/stock/agent.js`（組合 Prompt、護欄、工具與模型）
--> `src/ai/tools/finmind.js`
+-> `src/ai/stock/tools/finmind.js`
 -> `mcp/client.js`
 -> FinMind 官方 `uvx finmind-mcp`
 -> FinMind API
--> `src/ai/core/gemini.js`
+-> `src/ai/stock/runtime.js`（模型與 middleware）
 -> 回到 `groupStockAi.js` 存檔並透過 Socket推送
 
 ### K 線圖
@@ -23,7 +23,7 @@
 
 `groupStockAi.js` -> `src/ai/stock/chart.js` -> MCP `query_dataset(TaiwanStockPrice)` -> 解析 FinMind Markdown OHLCV表格 -> ECharts SVG SSR繪製含 MA5/MA20與成交量的K線圖 -> Cloudinary -> `message.imageUrl` -> Socket聊天室。
 
-日期預設近三個月，可指定日期區間，最多查詢一年。圖表使用既有聊天室 Cloudinary設定；若上傳失敗，Bot會回覆圖表服務設定提示。一般文字股票問答仍走 Gemini + `mcpToTool()` 路徑。
+日期預設近三個月，可指定日期區間，最多查詢一年。圖表使用既有聊天室 Cloudinary設定；若上傳失敗，Bot會回覆圖表服務設定提示。一般文字股票問答走 LangChain `createAgent()` + Gemini + `loadMcpTools()` 路徑。
 
 `groupStockAi.js` 是應用層協調器，不放置模型實作。它負責股票 Bot帳號、聊天室會員與訊息資料庫，以及 `receive_message`／`stock_ai_status` 即時推送。
 
@@ -31,9 +31,9 @@
 
 `mcp/client.js` 以 `uvx finmind-mcp` 啟動官方 MCP，保留既有 FinMind Token映射與 stdio連線生命週期。
 
-`src/ai/tools/finmind.js` 透過 `mcpToTool()` 將既有 MCP Client轉成 Gemini可用工具；資料集選擇與實際工具呼叫仍由 Gemini SDK處理。
+`src/ai/stock/tools/finmind.js` 透過 `@langchain/mcp-adapters` 的 `loadMcpTools()` 將既有 MCP Client 轉成 LangChain 工具；模型選擇工具與參數，Agent 執行工具並整合結果。
 
-AI能力統一實作於 `src/ai/`。`src/services/groupStockAi.js` 是 Socket呼叫的應用層橋接，負責聊天室 Bot、資料庫訊息與事件推送；它不是 MCP或 Gemini實作的副本。客服 API則直接呼叫 `src/ai/agents/customerService.js`。
+模型與 AI 執行能力放在 `src/ai/`，業務權限、資料庫與聊天室副作用留在 `src/services/`。`src/services/groupStockAi.js` 是 Socket 呼叫的應用層橋接，負責聊天室 Bot、資料庫訊息與事件推送。客服 API 直接呼叫 `src/ai/customerService/index.js`；Chat RAG 的權限與檢索流程留在 `src/services/chatRag/`，模型介面位於 `src/ai/chatRag/`。
 
 ## 環境變數
 

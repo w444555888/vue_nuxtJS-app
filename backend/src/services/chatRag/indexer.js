@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import prisma from "../../prisma.js";
 import logger from "../../utils/logger.js";
-import { getChatRagEmbeddings } from "./embeddings.js";
+import { getChatRagEmbeddings } from "../../ai/chatRag/embeddings.js";
 
 
 // 待處理：此訊息有尚未接手的索引要求；每輪開始時移除，新要求到來時再加入。

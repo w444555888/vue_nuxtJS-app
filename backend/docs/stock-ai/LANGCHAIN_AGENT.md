@@ -1,5 +1,13 @@
 # 股票 AI：LangChain 主代理與 FinMind 子研究
 
+## 目錄
+
+- `src/ai/stock/agent.js`：主／子 Agent 編排。
+- `src/ai/stock/runtime.js`：模型、重試 middleware、預算與統計。
+- `src/ai/stock/tools/finmind.js`：FinMind 唯讀 MCP adapter。
+- `src/ai/stock/guardrails.js`：股票專用輸入／輸出規則。
+- `src/services/groupStockAi.js`：群聊業務整合，維持原位置。
+
 ## 範圍
 
 - 只調整股票文字分析：`stock/agent.js` 不再呼叫共用的 `generateAiText()`。
