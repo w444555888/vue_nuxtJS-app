@@ -43,12 +43,13 @@
             <div class="message-text">
               <div v-if="msg.replyPreview" class="reply-preview">
                 <span class="reply-author">回覆 {{ msg.replyPreview.senderName }}</span>
-                <img
+                <ChatMessageImage
                   v-if="msg.replyPreview.imageUrl"
-                  :src="toImageSrc(msg.replyPreview.imageUrl)"
-                  alt="reply image"
+                  :src="msg.replyPreview.imageUrl"
+                  alt="回覆的圖片"
                   class="reply-media-thumb"
-                >
+                  thumbnail
+                />
                 <span v-if="msg.replyPreview.content" class="reply-content">{{ truncateReplyContent(msg.replyPreview.content) }}</span>
               </div>
               <video
@@ -58,7 +59,7 @@
                 controls
                 preload="metadata"
               />
-              <img v-else-if="msg.imageUrl" :src="toImageSrc(msg.imageUrl)" :alt="msg.content" class="message-media" />
+              <ChatMessageImage v-else-if="msg.imageUrl" :src="msg.imageUrl" :alt="msg.content" class="message-media" />
               <div v-if="msg.content" class="message-text-content">{{ msg.content }}</div>
             </div>
           </div>
@@ -94,12 +95,13 @@
       <div class="reply-target-text">
         回覆 {{ replyTarget.senderName }}：{{ truncateReplyContent(replyTarget.content) }}
       </div>
-      <img
+      <ChatMessageImage
         v-if="replyTarget.imageUrl"
-        :src="toImageSrc(replyTarget.imageUrl)"
-        alt="reply target image"
+        :src="replyTarget.imageUrl"
+        alt="準備回覆的圖片"
         class="reply-target-thumb"
-      >
+        thumbnail
+      />
       <button type="button" class="reply-cancel-btn" @click="cancelReply">取消</button>
     </div>
 
@@ -158,6 +160,7 @@ import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
 import { message } from 'ant-design-vue'
 import { PictureOutlined } from '@antdv-next/icons'
 import Modal from '~/components/Modal.vue'
+import ChatMessageImage from '~/components/ChatMessageImage.vue'
 import { useChatCache } from '~/composables/useChatCache'
 import { useChatMediaInput } from '~/composables/useChatMediaInput'
 import { useMessageContextMenu } from '~/composables/useMessageContextMenu'

@@ -55,11 +55,12 @@
             <div class="message-text">
               <div v-if="msg.replyPreview" class="reply-preview">
                 <span class="reply-author">回覆 {{ msg.replyPreview.senderName }}</span>
-                <img
+                <ChatMessageImage
                   v-if="msg.replyPreview.imageUrl"
-                  :src="toImageSrc(msg.replyPreview.imageUrl)"
-                  alt="reply image"
+                  :src="msg.replyPreview.imageUrl"
+                  alt="回覆的圖片"
                   class="reply-media-thumb"
+                  thumbnail
                 />
                 <span v-if="msg.replyPreview.content" class="reply-content">{{ truncateReplyContent(msg.replyPreview.content) }}</span>
               </div>
@@ -70,7 +71,7 @@
                 controls
                 preload="metadata"
               />
-              <img v-else-if="msg.imageUrl" :src="toImageSrc(msg.imageUrl)" :alt="msg.content" class="message-media" />
+              <ChatMessageImage v-else-if="msg.imageUrl" :src="msg.imageUrl" :alt="msg.content" class="message-media" />
               <div v-if="msg.content" class="message-text-content">{{ msg.content }}</div>
             </div>
           </div>
@@ -216,11 +217,12 @@
       <div class="reply-target-text">
         回覆 {{ replyTarget.username }}：{{ truncateReplyContent(replyTarget.content)}}
       </div>
-      <img
+      <ChatMessageImage
         v-if="replyTarget.imageUrl"
-        :src="toImageSrc(replyTarget.imageUrl)"
-        alt="reply target image"
+        :src="replyTarget.imageUrl"
+        alt="準備回覆的圖片"
         class="reply-target-thumb"
+        thumbnail
       />
       <button type="button" class="reply-cancel-btn" @click="cancelReply">取消</button>
     </div>
@@ -279,6 +281,7 @@ import { ref, watch, nextTick, onMounted, onUnmounted, onUpdated, computed } fro
 import { message } from 'ant-design-vue'
 import { TeamOutlined, CrownOutlined, PictureOutlined } from '@antdv-next/icons'
 import Modal from '~/components/Modal.vue'
+import ChatMessageImage from '~/components/ChatMessageImage.vue'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { useChatMediaInput } from '~/composables/useChatMediaInput'
 import { useMessageContextMenu } from '~/composables/useMessageContextMenu'
