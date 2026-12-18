@@ -1,15 +1,16 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { containsFuzzyStockIntent, extractSymbol } from "../src/ai/stock/intent.js";
-import { buildStockFollowupPrompt } from "../src/ai/stock/prompt.js";
-import { shouldTriggerStockAi } from "../src/ai/stock/trigger.js";
+import { containsFuzzyStockIntent, extractSymbols } from "../src/ai/stock/conversation/intent.js";
+import { buildStockFollowupPrompt } from "../src/ai/stock/research/prompt.js";
+import { shouldTriggerStockAi } from "../src/ai/stock/conversation/trigger.js";
 import {
-  isStockChartRequest,
-  parseFinMindPriceTable,
+  normalizeFinMindPriceRows,
+  normalizeFinMindVolumeRows,
   renderCandlestickSvg,
-  resolveStockChartRange,
-} from "../src/ai/stock/chart.js";
+  renderVolumeSvg,
+  validateStockChartRange,
+} from "../src/ai/stock/charts/chart.js";
 
 // 固定題庫：不呼叫外部模型或 FinMind，驗證股票 AI 的觸發規則與 Prompt 護欄。
 const intentCases = [
@@ -31,15 +32,15 @@ for (const [question, expected] of intentCases) {
 }
 
 const symbolCases = [
-  ["2330 收盤價", "2330"],
-  ["請比較 0050 與 2317", "0050"],
-  ["股票代號 1101", "1101"],
-  ["沒有股票代號", null],
+  ["2330 收盤價", ["2330"]],
+  ["請比較 0050 與 2317", ["0050", "2317"]],
+  ["股票代號 1101", ["1101"]],
+  ["沒有股票代號", []],
 ];
 
 for (const [question, expected] of symbolCases) {
   test(`股票代號解析：${question}`, () => {
-    assert.equal(extractSymbol(question), expected);
+    assert.deepEqual(extractSymbols(question), expected);
   });
 }
 
@@ -75,48 +76,43 @@ test("股票代號可觸發比較問題", () => {
   assert.equal(shouldTriggerStockAi("請比較 2330 和 2317", "eval-room-compare"), true);
 });
 
-test("K 線圖請求可被辨識", () => {
-  assert.equal(isStockChartRequest("請幫我畫 2330 近三個月 K 線圖"), true);
-  assert.equal(isStockChartRequest("2454（聯發科）近三個月的 K 線圖"), true);
-  assert.equal(isStockChartRequest("幫我畫 2454 近三個月股價走勢圖"), true);
-  assert.equal(isStockChartRequest("比較 2330 與 2317 並畫圖"), false);
-  assert.equal(isStockChartRequest("查 2330 今天收盤價"), false);
-});
-
-test("K 線圖日期預設近三個月並限制最多一年", () => {
+test("K 線圖直接驗證日期、台灣時區與一年上限，不重新解析自然語言", () => {
   const now = new Date("2026-11-27T12:00:00.000Z");
-  assert.deepEqual(resolveStockChartRange("2330 近三個月 K 線圖", now), {
-    startDate: "2026-08-27",
-    endDate: "2026-11-27",
-  });
-  assert.deepEqual(resolveStockChartRange("2330 2026-08-01 至 2026-08-31 K 線圖", now), {
-    startDate: "2026-08-01",
-    endDate: "2026-08-31",
-  });
-  assert.equal(
-    resolveStockChartRange("2330 K 線圖", new Date("2026-01-01T18:00:00.000Z")).endDate,
-    "2026-01-02",
-  );
-  assert.equal(resolveStockChartRange("2330 近一年 K 線圖", now).startDate, "2025-11-27");
-  assert.throws(
-    () => resolveStockChartRange("2330 近兩年 K 線圖", now),
-    /最多支援一年/,
-  );
+  const range = { startDate: "2026-08-01", endDate: "2026-08-31" };
+  assert.deepEqual(validateStockChartRange(range, now), range);
+  const taiwanToday = { startDate: "2026-01-02", endDate: "2026-01-02" };
+  assert.deepEqual(validateStockChartRange(taiwanToday, new Date("2026-01-01T18:00:00.000Z")), taiwanToday);
+  assert.doesNotThrow(() => validateStockChartRange({ startDate: "2025-11-27", endDate: "2026-11-27" }, now));
+  assert.throws(() => validateStockChartRange({ startDate: "2025-11-26", endDate: "2026-11-27" }, now), /最多支援一年/);
+  assert.throws(() => validateStockChartRange({ startDate: "2026-11-27", endDate: "2026-11-28" }, now), /今天/);
+  for (const invalid of [
+    {}, { content: "近三個月" }, { startDate: null, endDate: "2026-01-01" },
+    { startDate: "2025-02-29", endDate: "2025-03-01" },
+    { startDate: "2026-2-01", endDate: "2026-03-01" },
+    { startDate: "2026-03-02", endDate: "2026-03-01" },
+  ]) assert.throws(() => validateStockChartRange(invalid, now), /日期區間無效/);
+  assert.doesNotThrow(() => validateStockChartRange({ startDate: "2024-02-29", endDate: "2024-03-01" }, now));
 });
 
-test("解析 FinMind 日價 Markdown 欄位並依日期排序", () => {
-  const rows = parseFinMindPriceTable([
-    "### TaiwanStockPrice",
-    "| date | stock_id | open | max | min | close | Trading_Volume |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-    "| 2026-01-02 | 2330 | 101 | 105 | 99 | 104 | 1,200 |",
-    "| 2026-01-01 | 2330 | 100 | 102 | 98 | 101 | 900 |",
-  ].join("\n"));
+test("整理 MCP 資料列的日價欄位並依日期排序", () => {
+  const rows = normalizeFinMindPriceRows([
+    { date: "2026-01-02", stock_id: "2330", open: 101, max: 105, min: 99, close: 104, Trading_Volume: 1200 },
+    { date: "2026-01-01", stock_id: "2330", open: 100, max: 102, min: 98, close: 101, Trading_Volume: 900 },
+  ]);
 
   assert.deepEqual(rows, [
     { date: "2026-01-01", open: 100, high: 102, low: 98, close: 101, volume: 900 },
     { date: "2026-01-02", open: 101, high: 105, low: 99, close: 104, volume: 1200 },
   ]);
+});
+
+test("日價缺值、零價格、不合法 OHLC 或負成交量不會被畫成 K 棒", () => {
+  const valid = { date: "2026-01-02", open: 101, max: 105, min: 99, close: 104, Trading_Volume: 1200 };
+  for (const invalid of [{ open: null }, { close: "" }, { open: 0 }, { open: -1 }, { max: 100 }, { min: 102 }, { Trading_Volume: -1 }, { date: "2026-02-30" }]) {
+    assert.throws(() => normalizeFinMindPriceRows([{ ...valid, ...invalid }]), /沒有回傳/);
+  }
+  assert.throws(() => normalizeFinMindPriceRows([]), /沒有回傳/);
+  assert.throws(() => normalizeFinMindPriceRows("| date | open |"), /JSON 陣列/);
 });
 
 test("K 線圖可輸出含均線與成交量的 SVG", () => {
@@ -135,6 +131,34 @@ test("K 線圖可輸出含均線與成交量的 SVG", () => {
   assert.match(svg, /MA20/);
   assert.match(svg, /成交量/);
   assert.match(svg, /2026-01-01/);
+});
+
+test("獨立成交量按日期排序，保留零量，不依賴價格或誤用成交金額", () => {
+  assert.deepEqual(normalizeFinMindVolumeRows([
+    { date: "2026-01-02", open: null, Trading_Volume: "261,241", Trading_money: 999999 },
+    { date: "2026-01-01", Trading_Volume: 0 },
+    { date: "2026-01-03", Trading_Volume: null, Trading_money: 123 },
+    { date: "2026-01-04", Trading_Volume: -1 },
+    { date: "2026-02-30", Trading_Volume: 100 },
+  ]), [{ date: "2026-01-01", volume: 0 }, { date: "2026-01-02", volume: 261241 }]);
+  assert.throws(() => normalizeFinMindVolumeRows([]), /沒有回傳/);
+  assert.throws(() => normalizeFinMindVolumeRows("表格文字"), /JSON 陣列/);
+  for (const volume of [undefined, null, "", "--", -1, Infinity]) {
+    assert.throws(() => normalizeFinMindVolumeRows([{ date: "2026-01-01", Trading_Volume: volume }]), /沒有回傳/);
+  }
+});
+
+test("獨立成交量輸出 SVG、股數單位及日期，不混入 K 線或均線", () => {
+  const svg = renderVolumeSvg({
+    symbol: "8155", startDate: "2026-12-01", endDate: "2026-12-15",
+    rows: [{ date: "2026-12-14", volume: 507161 }, { date: "2026-12-15", volume: 261241 }],
+  });
+  assert.match(svg, /<svg/);
+  assert.match(svg, /8155 每日成交量/);
+  assert.match(svg, /成交量（股）/);
+  assert.match(svg, /2026-12-01/);
+  assert.doesNotMatch(svg, /日 K 線|MA5|MA20/);
+  assert.throws(() => renderVolumeSvg({ rows: [] }), /沒有成交量/);
 });
 
 test("Prompt 保留近期對話脈絡", () => {

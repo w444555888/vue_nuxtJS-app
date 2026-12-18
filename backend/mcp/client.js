@@ -1,20 +1,18 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import logger from "../src/utils/logger.js";
+import { attachFinMindMcpLogging, redactMcpLogText } from "./observability.js";
 
 let mcpClient = null;
+let connecting;
 
-const redactFinMindToken = (value) => {
-  const token = process.env.FINMIND_TOKEN || process.env.FINMIND_API_TOKEN;
-  const text = String(value || "").trim();
-  return token ? text.replaceAll(token, "[redacted]") : text;
-};
+const redactFinMindToken = (value) => redactMcpLogText(String(value || "").trim());
 
 const hasFinMindToken = Boolean(
     process.env.FINMIND_TOKEN || process.env.FINMIND_API_TOKEN,
 );
 
-export const getMCPClient = async () => {
+const connectMCPClient = async () => {
   if (mcpClient) {
     return mcpClient;
   }
@@ -65,8 +63,15 @@ export const getMCPClient = async () => {
     throw error;
   }
 
-  mcpClient = client;
+  mcpClient = attachFinMindMcpLogging(client, logger);
 
   return mcpClient;
+};
+
+// 圖表可並行查詢，首次連線仍只啟動一個官方 MCP 子程序；失敗後允許下輪重新連線。
+export const getMCPClient = async () => {
+  if (mcpClient) return mcpClient;
+  if (!connecting) connecting = connectMCPClient().finally(() => { connecting = undefined; });
+  return connecting;
 };
 

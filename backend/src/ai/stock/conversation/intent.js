@@ -7,7 +7,7 @@ const STOCK_INTENT_KEYWORDS = [
   "籌碼", "法人", "主力", "外資", "投信", "自營商", "買賣超", "買超", "賣超", "三大法人",
   "融資", "融券", "借券", "券資比", "資券", "當沖", "零股", "八大行庫", "官股",
   "除權息", "除息", "除權", "配股", "配息", "股息", "殖利率", "股利", "本益比", "股價淨值比",
-  "營收", "月增", "年增", "財報", "現金流", "自由現金流", "毛利率", "營益率", "淨利率",
+  "營收", "月增", "年增", "財報", "現金流", "自由現金流", "毛利率", "營益率", "營業利益", "淨利率", "資產", "負債", "權益",
   "技術面", "基本面", "消息面",
   "目標價", "合理價", "估值", "高估", "低估", "買點", "賣點", "進場", "出場", "停利",
   "停損", "支撐", "壓力", "突破", "回測", "回檔", "套牢", "解套", "填息", "區間",
@@ -16,8 +16,29 @@ const STOCK_INTENT_KEYWORDS = [
 ];
 
 const ENGLISH_STOCK_INTENT_REGEX = /\b(?:stock|quote|shares|taiex|pe|pb|yield|price|up|down|trend|volume|eps|mom|yoy)\b/i;
-const SYMBOL_REGEX = /(?:^|\D)(\d{4})(?:\D|$)/;
 
+
+/**
+ * 從文字中擷取所有不重複的四碼股票代號（已排除常見日期、年度區間與年度/季度干擾）。
+ *
+ * @param {string} content - 原始輸入文字
+ * @returns {string[]} 去重後的四碼代號陣列；若無符合項目則回傳空陣列 []
+ */
+export const extractSymbols = (content) => {
+  const text = String(content || "")
+    .replace(/(?:19|20)\d{2}[-/](?:0?[1-9]|1[0-2])(?=[-/\s]|$)(?:[-/]\d{1,2})?/g, " ")
+    .replace(/20\d{2}\s*(?:至|到|~|～|-)\s*20\d{2}/g, " ")
+    .replace(/\d{4}\s*(?:年|Q[1-4]|第?[一二三四1-4]季)/gi, " ");
+  return [...new Set([...text.matchAll(/(?<!\d)(\d{4})(?!\d)/g)].map((match) => match[1]))];
+};
+
+
+/**
+ * 判斷文字是否包含股票意圖（模糊匹配）。
+ *
+ * @param {string} text - 原始輸入文字
+ * @returns {boolean} 若文字包含股票意圖則回傳 true，否則回傳 false
+ */
 export const containsFuzzyStockIntent = (text) => {
   const source = String(text || "").trim();
   const normalized = source.toLowerCase().replace(/\s+/g, "");
@@ -27,9 +48,11 @@ export const containsFuzzyStockIntent = (text) => {
   );
 };
 
-export const extractSymbol = (content) => {
-  const match = String(content || "").match(SYMBOL_REGEX);
-  return match?.[1] || null;
-};
 
-export const containsStockSymbol = (content) => SYMBOL_REGEX.test(String(content || ""));
+/**
+ * 判斷文字是否包含股票代號（模糊匹配）。
+ *
+ * @param {string} content - 原始輸入文字
+ * @returns {boolean} 若文字包含股票代號則回傳 true，否則回傳 false
+ */
+export const containsStockSymbol = (content) => extractSymbols(content).length > 0;

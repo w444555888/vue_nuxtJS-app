@@ -35,6 +35,9 @@ export const setRoomStockSession = (roomId, trackedSymbol, turn = null) => {
 
   roomStockSessions.set(getRoomSessionKey(roomId), {
     trackedSymbol: trackedSymbol || null,
+    trackedSymbols: Array.isArray(turn?.symbols) && turn.symbols.length
+      ? [...new Set(turn.symbols)]
+      : isSameSymbol ? previousSession.trackedSymbols || [trackedSymbol] : [trackedSymbol].filter(Boolean),
     updatedAt: new Date().toISOString(),
     history: history.slice(-STOCK_SESSION_HISTORY_LIMIT),
   });

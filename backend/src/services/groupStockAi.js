@@ -4,19 +4,19 @@ import prisma from "../prisma.js";
 import logger from "../utils/logger.js";
 import { scheduleRoomMessageIndex } from "./chatRag/indexer.js";
 import { GEMINI_MODEL, isTransientGeminiOverload } from "../ai/core/gemini.js";
-import { extractSymbol } from "../ai/stock/intent.js";
+import { extractSymbols } from "../ai/stock/conversation/intent.js";
 import {
   clearRoomStockSession,
   getRoomStockSession,
   setRoomStockSession,
-} from "../ai/stock/session.js";
+} from "../ai/stock/conversation/session.js";
 import {
   isStockSessionEndMessage,
   isStockSessionResetMessage,
   shouldTriggerStockAi,
-} from "../ai/stock/trigger.js";
-import { runStockAgent } from "../ai/stock/agent.js";
-import { createFinMindStockChart, isStockChartRequest } from "../ai/stock/chart.js";
+} from "../ai/stock/conversation/trigger.js";
+import { createStockResponse } from "../ai/stock/response.js";
+import { withFinMindMcpLogContext } from "../../mcp/observability.js";
 
 // 股票 AI 協調層：判斷觸發時機、呼叫 Gemini/FinMind，並將 Bot 回覆寫入與推送至聊天室。
 const BOT_EMAIL = process.env.STOCK_BOT_EMAIL || "stock-bot@chat.local";
@@ -121,9 +121,23 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     const activeSession = getRoomStockSession(roomId);
     const hasActiveSession = Boolean(activeSession);
     const isEndMessage = isStockSessionEndMessage(content);
-    const symbol = extractSymbol(content);
-    const effectiveSymbol = symbol || activeSession?.trackedSymbol || null;
-    const relevantHistory = activeSession?.trackedSymbol === effectiveSymbol
+
+    // 本次訊息只解析一次；未指定股票時，主要股票沿用聊天室狀態。
+    const messageSymbols = extractSymbols(content);
+    const messagePrimarySymbol = messageSymbols[0] || null;
+    const primarySymbol = messagePrimarySymbol || activeSession?.trackedSymbol || null;
+
+    // 查詢清單優先使用本次指定的股票，其次沿用清單，最後以主要股票作為備援。
+    let querySymbols = [];
+    if (messageSymbols.length > 0) {
+      querySymbols = messageSymbols;
+    } else if (activeSession?.trackedSymbols) {
+      querySymbols = activeSession.trackedSymbols;
+    } else if (primarySymbol) {
+      querySymbols = [primarySymbol];
+    }
+
+    const relevantHistory = activeSession?.trackedSymbol === primarySymbol
       ? activeSession.history
       : [];
 
@@ -154,8 +168,8 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
       return;
     }
 
-    // 如果沒有 symbol 也沒有活躍會話，提示輸入
-    if (!symbol && !hasActiveSession && !isEndMessage) {
+    // 本次未指定股票且沒有活躍會話時，提示輸入代號。
+    if (!messagePrimarySymbol && !hasActiveSession && !isEndMessage) {
       const guidanceMessage = await saveBotMessage(
         botUser.id,
         roomId,
@@ -168,34 +182,36 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     let aiText = "";
     let replyPath = "gemini-finmind-mcp";
     const aiStartedAt = Date.now();
+    const requestId = crypto.randomUUID();
     let mcpToolReady = false;
     let aiImageUrl = null;
-    const chartRequest = isStockChartRequest(content);
+    let outputMode = null;
 
     try {
       // 只在實際開始 Gemini／FinMind 查詢時顯示狀態，避免一般提示訊息產生無意義動畫。
       io.to(`room_${roomId}`).emit("stock_ai_status", {
         roomId,
         status: "thinking",
-        message: chartRequest
-          ? "正在查詢 FinMind 日線資料並產生 K 線圖…"
-          : "股票 AI 正在查詢 FinMind 資料並整理回覆…",
+        message: "股票 AI 正在透過 FinMind MCP 查詢資料，並整理文字或圖表…",
       });
       stockAiStatusStarted = true;
 
-      const agentResult = chartRequest
-        ? await createFinMindStockChart({ symbol: effectiveSymbol, content })
-        : await runStockAgent({
+      const agentResult = await withFinMindMcpLogContext({ roomId, requestId }, () => createStockResponse({
           content,
-          effectiveSymbol,
+          effectiveSymbol: primarySymbol,
+          symbols: querySymbols,
           history: relevantHistory,
           observability: {
+            onPlan: (plan) => {
+              logger.info(`STOCK_TASK_PLAN ${JSON.stringify({ roomId, requestId, ...plan })}`);
+            },
             onSuccess: (metrics) => {
               logger.info(`LLM_METRIC ${JSON.stringify({
                 event: "stock_ai_completed",
                 model: GEMINI_MODEL,
                 roomId,
-                stockSymbol: effectiveSymbol,
+                requestId,
+                stockSymbol: primarySymbol,
                 ...metrics,
               })}`);
             },
@@ -204,17 +220,19 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
                 event: "stock_ai_failed",
                 model: GEMINI_MODEL,
                 roomId,
-                stockSymbol: effectiveSymbol,
+                requestId,
+                stockSymbol: primarySymbol,
                 ...metrics,
               })}`);
             },
           },
-        });
+        }));
 
       aiText = agentResult.text;
       aiImageUrl = agentResult.imageUrl || null;
       replyPath = agentResult.replyPath;
       mcpToolReady = agentResult.mcpToolReady;
+      outputMode = agentResult.outputMode;
     } catch (aiError) {
       logger.error("群組股票 AI 回覆失敗", {
         message: aiError?.message || String(aiError),
@@ -223,8 +241,11 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
         stack: aiError?.stack,
       });
       replyPath = "fallback";
-      aiText = chartRequest
-        ? "目前無法產生 K 線圖，請稍後重試；若持續發生，請確認 FinMind 與圖片儲存服務設定。"
+      mcpToolReady = aiError?.mcpToolReady === true;
+      aiText = aiError?.name === "StockTaskPlanError"
+        ? "無法確認有效的股票查詢計畫，請明確提供股票代號、查詢內容與日期範圍後再試。"
+        : aiError?.name === "StockAgentResponseError"
+        ? "模型未完成資料整理，暫時無法提供可靠的分析回答。請指定財報年度、季度或縮小比較範圍後再試。"
         : isTransientGeminiOverload(aiError)
         ? "目前 AI 服務請求量較高，請稍後再試一次。"
         : "目前無法取得股票資料，請稍後重試。";
@@ -237,23 +258,27 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
 
     logger.info(`LLM_FLOW ${JSON.stringify({
       event: "stock_ai_reply",
-      model: chartRequest ? "finmind-svg" : GEMINI_MODEL,
+      requestId,
+      model: GEMINI_MODEL,
       roomId,
-      stockSymbol: effectiveSymbol,
-      chartRequest,
+      stockSymbol: primarySymbol,
+      chartGenerated: Boolean(aiImageUrl),
+      outputMode,
+      dataSource: "finmind-mcp",
       replyPath,
       mcpToolReady,
       totalLatencyMs: Date.now() - aiStartedAt,
     })}`);
 
-    setRoomStockSession(roomId, effectiveSymbol, {
+    setRoomStockSession(roomId, primarySymbol, {
       question: content,
       reply: aiText,
+      symbols: querySymbols,
     });
 
     logger.info("GROUP_STOCK_AI 回覆路徑", {
       roomId,
-      symbol: effectiveSymbol,
+      symbol: primarySymbol,
       replyPath,
     });
 
