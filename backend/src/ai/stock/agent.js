@@ -9,10 +9,6 @@ import { runObservedStockWorkflow } from "./workflow/observability.js";
 import { STOCK_AGENT_LIMITS, createStockMetrics } from "./workflow/runtime.js";
 import { buildStockThreadId, getStockLangGraphMemory } from "./memory/langgraphMemory.js";
 
-// 轉匯出原本位於本檔案的委派工具 factory，讓既有呼叫端與測試不必修改匯入路徑。
-// 這行不執行子研究，也不建立本檔案可直接使用的區域變數；主入口不在此呼叫它。
-export { createStockDelegationTool } from "./research/delegation.js";
-
 /**
  * 股票 Agent 主入口，只負責「準備本輪依賴 → 建立工作流 → 執行並觀測」。
  *

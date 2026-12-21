@@ -82,8 +82,8 @@ mock.module("../src/ai/stock/tools/finmind.js", {
     },
   },
 });
-const { runStockAgent, createStockDelegationTool } = await import("../src/ai/stock/agent.js");
-const { createStockDelegationTool: modularDelegationTool } = await import("../src/ai/stock/research/delegation.js");
+const { runStockAgent } = await import("../src/ai/stock/agent.js");
+const { createStockDelegationTool } = await import("../src/ai/stock/research/delegation.js");
 const { createStockWorkflow } = await import("../src/ai/stock/workflow/workflow.js");
 const stockPublicApi = await import("../src/ai/stock/index.js");
 const { createStockChartTool } = await import("../src/ai/stock/tools/chart.js");
@@ -866,8 +866,8 @@ const textWorkflowNodes = [...workflowPrefix, "prepare_text", "research_text", "
 const chartWorkflowNodes = [...workflowPrefix, "render_chart", "summarize_chart", "check_output", "build_result"];
 const multiWorkflowNodes = [...workflowPrefix, "dispatch_tasks", "compose_task_result", "check_output", "build_result"];
 
-test("模組化：原 Agent 入口仍轉匯出同一個委派工具 factory", () => {
-  assert.equal(createStockDelegationTool, modularDelegationTool);
+test("模組化：委派工具 factory 由 delegation 模組提供", () => {
+  assert.equal(typeof createStockDelegationTool, "function");
   assert.equal(discoveryCalls, 0);
   assert.equal(seenPlanningMessages.length + seenMessages.length, 0);
 });

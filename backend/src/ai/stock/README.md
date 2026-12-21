@@ -33,7 +33,7 @@
 
 - 外部仍可透過 [index.js](index.js) 使用原本的股票模組匯出。
 - [response.js](response.js) 仍是文字／圖片政策與回覆格式的統一入口。
-- [agent.js](agent.js) 仍匯出 `runStockAgent`，並轉匯出 `createStockDelegationTool`，避免內部搬移改變原公開介面。
+- [agent.js](agent.js) 仍匯出 `runStockAgent`；委派工具 factory 由 [research/delegation.js](research/delegation.js) 直接提供。
 - MCP Client 仍由後端的 [MCP 連線模組](../../../mcp/client.js) 管理；聊天室資料庫與 Socket 副作用仍由 [應用層橋接](../../services/groupStockAi.js) 負責。
 
 ## 進一步閱讀
