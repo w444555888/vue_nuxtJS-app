@@ -38,8 +38,6 @@
 
 ## 進一步閱讀
 
-- [架構入門與流程圖](../../../docs/stock-ai/STOCK_AI_ARCHITECTURE_OVERVIEW.md)
-- [Agent 詳細契約](../../../docs/stock-ai/LANGCHAIN_AGENT.md)
-- [後端 AI 全貌](../../../docs/stock-ai/CURRENT_BACKEND_AI_ARCHITECTURE.md)
+- [股票 AI 主架構文件](../../../docs/stock-ai/CURRENT_BACKEND_AI_ARCHITECTURE.md)
 
-離線驗證使用 backend 的 `test:stock-agent` 腳本，另可加入客服與 RAG 索引測試。離線替身驗證不代表 Gemini、FinMind 或 Cloudinary 的真實外部服務已驗證。
+離線驗證使用 backend 的 `test:stock-agent` 腳本。離線替身驗證不代表 Gemini、FinMind 或 Cloudinary 的真實外部服務已驗證。

@@ -16,6 +16,12 @@ import {
   shouldTriggerStockAi,
 } from "../ai/stock/conversation/trigger.js";
 import { createStockResponse } from "../ai/stock/response.js";
+import {
+  buildStockThreadId,
+  clearStockRoomSessionFromStore,
+  loadStockRoomSessionFromStore,
+  saveStockRoomSessionToStore,
+} from "../ai/stock/memory/langgraphMemory.js";
 import { withFinMindMcpLogContext } from "../../mcp/observability.js";
 
 // 股票 AI 協調層：判斷觸發時機、呼叫 Gemini/FinMind，並將 Bot 回覆寫入與推送至聊天室。
@@ -114,11 +120,24 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
   let stockAiStatusStarted = false;
 
   try {
-    if (!shouldTriggerStockAi(content, roomId)) {
+    const activeSessionFromMemory = getRoomStockSession(roomId);
+    let activeSessionFromStore = null;
+    if (!activeSessionFromMemory) {
+      try {
+        activeSessionFromStore = await loadStockRoomSessionFromStore(roomId);
+      } catch (error) {
+        logger.warn("讀取 LangGraph Store 會話失敗，改用記憶體會話", {
+          roomId,
+          error: error?.message,
+        });
+      }
+    }
+    const activeSession = activeSessionFromMemory || activeSessionFromStore;
+
+    if (!shouldTriggerStockAi(content, roomId, Boolean(activeSession))) {
       return;
     }
 
-    const activeSession = getRoomStockSession(roomId);
     const hasActiveSession = Boolean(activeSession);
     const isEndMessage = isStockSessionEndMessage(content);
 
@@ -147,6 +166,11 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     // 處理重置命令
     if (isStockSessionResetMessage(content)) {
       clearRoomStockSession(roomId);
+      try {
+        await clearStockRoomSessionFromStore(roomId);
+      } catch (error) {
+        logger.warn("清除 LangGraph Store 會話失敗", { roomId, error: error?.message });
+      }
       const resetMessage = await saveBotMessage(
         botUser.id,
         roomId,
@@ -159,6 +183,11 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     // 處理結束命令 - 只在有活躍會話時觸發
     if (isEndMessage && hasActiveSession) {
       clearRoomStockSession(roomId);
+      try {
+        await clearStockRoomSessionFromStore(roomId);
+      } catch (error) {
+        logger.warn("清除 LangGraph Store 會話失敗", { roomId, error: error?.message });
+      }
       const endMessage = await saveBotMessage(
         botUser.id,
         roomId,
@@ -183,6 +212,7 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     let replyPath = "gemini-finmind-mcp";
     const aiStartedAt = Date.now();
     const requestId = crypto.randomUUID();
+    const threadId = buildStockThreadId({ roomId, requestId, effectiveSymbol: primarySymbol });
     let mcpToolReady = false;
     let aiImageUrl = null;
     let outputMode = null;
@@ -201,6 +231,9 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
           effectiveSymbol: primarySymbol,
           symbols: querySymbols,
           history: relevantHistory,
+          threadId,
+          roomId,
+          requestId,
           observability: {
             onPlan: (plan) => {
               logger.info(`STOCK_TASK_PLAN ${JSON.stringify({ roomId, requestId, ...plan })}`);
@@ -275,6 +308,17 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
       reply: aiText,
       symbols: querySymbols,
     });
+    const freshSession = getRoomStockSession(roomId);
+    if (freshSession) {
+      try {
+        await saveStockRoomSessionToStore(roomId, freshSession);
+      } catch (error) {
+        logger.warn("寫入 LangGraph Store 會話失敗，保留記憶體會話", {
+          roomId,
+          error: error?.message,
+        });
+      }
+    }
 
     logger.info("GROUP_STOCK_AI 回覆路徑", {
       roomId,

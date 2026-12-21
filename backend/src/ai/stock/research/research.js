@@ -1,13 +1,16 @@
-import { createAgent, todoListMiddleware } from "langchain";
+import { createAgent as createReactAgent, todoListMiddleware } from "langchain";
 import { buildStockFollowupPrompt, STOCK_AGENT_SYSTEM_PROMPT } from "./prompt.js";
 import { createStockDelegationTool } from "./delegation.js";
 import { stockTaskToday } from "../workflow/taskPlan.js";
 import { STOCK_AGENT_LIMITS, createStockMiddleware, extractStockAgentText } from "../workflow/runtime.js";
 
-/** 共用官方 Agent 呼叫與公開文字擷取；工具權限由各研究能力明確提供。 */
+/**
+ * 共用 ReAct Agent 呼叫與公開文字擷取；工具權限由各研究能力明確提供。
+ * LangChain 1.x 以 createAgent 作為 ReAct 建立入口，這裡以 createReactAgent 別名使用。
+ */
 const invokeStockResponseAgent = async (state, runtime, { tools, middleware, instruction, executionMessages = [] }) => {
   const { model, content, effectiveSymbol, history, signal, now } = runtime;
-  const agent = createAgent({
+  const agent = createReactAgent({
     model,
     tools,
     systemPrompt: `${STOCK_AGENT_SYSTEM_PROMPT}\n台灣目前日期：${stockTaskToday(now)}\n已驗證任務計畫：${JSON.stringify(state.taskPlan)}\n${instruction}`,

@@ -7,11 +7,13 @@ const STOCK_SESSION_RESET_REGEX = /^(重置|重置對話|重置股票對話|清�
 export const isStockSessionEndMessage = (content) => STOCK_SESSION_END_REGEX.test(String(content || "").trim());
 export const isStockSessionResetMessage = (content) => STOCK_SESSION_RESET_REGEX.test(String(content || "").trim());
 
-export const shouldTriggerStockAi = (content, roomId) => {
+export const shouldTriggerStockAi = (content, roomId, hasActiveSessionOverride = null) => {
   const text = String(content || "").trim();
   if (!text) return false;
 
-  const hasActiveSession = Boolean(getRoomStockSession(roomId));
+  const hasActiveSession = typeof hasActiveSessionOverride === "boolean"
+    ? hasActiveSessionOverride
+    : Boolean(getRoomStockSession(roomId));
   if (isStockSessionEndMessage(text) || isStockSessionResetMessage(text)) {
     return hasActiveSession;
   }

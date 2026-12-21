@@ -38,7 +38,7 @@
 ## 離線驗證（backend 目錄）
 
 ```sh
-node --experimental-test-module-mocks --test test/customer-service.test.js test/stock-agent.test.js test/finmind-langchain.test.js test/stock-ai.eval.test.js test/chat-rag-indexer.test.js
+node --experimental-test-module-mocks --test test/stock-agent.test.js test/finmind-langchain.test.js test/stock-ai.eval.test.js
 ```
 
 測試替換外部模型與 MCP，不代表真實 API 或部署環境已驗證。

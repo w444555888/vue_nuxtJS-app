@@ -24,6 +24,16 @@ const chartPlan = ({ kind, symbols, startDate, endDate, categories }) => ({
   mode: "chart", symbols, kind, startDate, endDate,
   metrics: kind === "financial" ? categories : [kind === "kline" ? "price" : "volume"], reasonCode: "explicit-chart",
 });
+const multiPlan = (tasks) => ({
+  mode: "multi",
+  symbols: [...new Set(tasks.flatMap((task) => task.symbols))],
+  kind: null,
+  metrics: [],
+  startDate: null,
+  endDate: null,
+  reasonCode: "research",
+  tasks,
+});
 const planMessage = (args) => new AIMessage({
   content: "", tool_calls: [{ name: "stock_task_plan", args, id: "plan-1", type: "tool_call" }],
   usage_metadata: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
@@ -680,9 +690,181 @@ test("財務計畫只執行指定指標及兩股，不重新要求模型決定�
   assert.equal(seenMessages.length, 1);
 });
 
+test("混合意圖走 multi 分支：子任務 ReAct 執行後合併圖表與文字結果", async () => {
+  const plan = multiPlan([
+    {
+      taskId: "task-chart",
+      mode: "chart",
+      symbols: ["2330"],
+      kind: "kline",
+      metrics: ["price"],
+      startDate: "2025-01-01",
+      endDate: "2025-01-31",
+      reasonCode: "explicit-chart",
+      instruction: "產生 2330 日 K 線圖並摘要近期走勢",
+    },
+    {
+      taskId: "task-text",
+      mode: "text",
+      symbols: ["2330"],
+      kind: null,
+      metrics: [],
+      startDate: null,
+      endDate: null,
+      reasonCode: "research",
+      instruction: "整理近期營收與未來目標價相關的公開風險說明",
+    },
+  ]);
+  planScript = async () => planMessage(plan);
+  const reactSteps = { chart: 0, text: 0 };
+  modelScript = async (messages) => {
+    const user = JSON.stringify(messages.findLast((message) => message.getType() === "human")?.content || "");
+    if (user.includes("子任務 ID：task-chart")) {
+      if (reactSteps.chart++ === 0) {
+        return new AIMessage("{\"decision\":\"act\",\"actionName\":\"render_stock_chart\",\"actionInput\":{\"kind\":\"kline\",\"symbols\":[\"2330\"],\"startDate\":\"2025-01-01\",\"endDate\":\"2025-01-31\"}} ");
+      }
+      return new AIMessage(`{"decision":"final","finalAnswer":"圖表顯示短期價格仍偏多，需留意波動。${disclaimer}"}`);
+    }
+    if (user.includes("子任務 ID：task-text")) {
+      if (reactSteps.text++ === 0) {
+        return new AIMessage("{\"decision\":\"act\",\"actionName\":\"query_dataset\",\"actionInput\":{\"data_id\":\"2330\"}} ");
+      }
+      return new AIMessage(`{"decision":"final","finalAnswer":"近期營收回升，但目標價需搭配情境假設與風險。${disclaimer}"}`);
+    }
+    return new AIMessage(`FinMind：測試資料。${disclaimer}`);
+  };
+
+  let metrics;
+  const result = await createStockResponse({
+    content: "2330 k線圖 營收 未來目標價", effectiveSymbol: "2330", now: new Date("2026-01-02"),
+    observability: { onSuccess: (value) => { metrics = value; } },
+  });
+  assert.equal(result.taskPlan.mode, "multi");
+  assert.equal(result.replyPath, "langchain-finmind-mcp-chart", JSON.stringify(result.taskResults || []));
+  assert.match(result.text, /task-chart/);
+  assert.match(result.text, /task-text/);
+  assert.equal((result.text.match(/圖表已產生，系統會隨最終回答附圖，勿自行編造圖片連結。/g) || []).length, 1);
+  assert.equal(chartUploads.length, 1);
+  assert.equal(chartQueries.length, 1);
+  assert.equal(metrics.executionStatus, "multi-completed");
+  assert.deepEqual(metrics.workflowNodes, multiWorkflowNodes);
+});
+
+test("multi 含兩個圖表與分析時，不應全部退化成子任務未完成", async () => {
+  const plan = multiPlan([
+    {
+      taskId: "task1-price",
+      mode: "chart",
+      symbols: ["2330"],
+      kind: "kline",
+      metrics: ["price"],
+      startDate: "2025-01-01",
+      endDate: "2025-01-31",
+      reasonCode: "explicit-chart",
+      instruction: "查詢 2330 的 K 線走勢圖。",
+    },
+    {
+      taskId: "task2-volume",
+      mode: "chart",
+      symbols: ["2330"],
+      kind: "volume",
+      metrics: ["volume"],
+      startDate: "2025-01-01",
+      endDate: "2025-01-31",
+      reasonCode: "explicit-chart",
+      instruction: "查詢 2330 的成交量走勢圖。",
+    },
+    {
+      taskId: "task3-analysis",
+      mode: "text",
+      symbols: ["2330"],
+      kind: null,
+      metrics: [],
+      startDate: null,
+      endDate: null,
+      reasonCode: "research",
+      instruction: "分析 2330 的未來目標價資訊。",
+    },
+  ]);
+  planScript = async () => planMessage(plan);
+  modelScript = async (messages) => {
+    const user = JSON.stringify(messages.findLast((message) => message.getType() === "human")?.content || "");
+    if (user.includes("子任務 ID：task3-analysis")) {
+      return new AIMessage(`目標價屬情境推估，需搭配營運、產業與風險假設。${disclaimer}`);
+    }
+    return new AIMessage(`FinMind：測試資料。${disclaimer}`);
+  };
+
+  const result = await createStockResponse({
+    content: "2330 k線 成交量 未來目標價",
+    effectiveSymbol: "2330",
+    symbols: ["2330"],
+    now: new Date("2026-12-21"),
+  });
+
+  assert.equal(result.taskPlan.mode, "multi");
+  assert.equal(result.replyPath, "langchain-finmind-mcp-chart", JSON.stringify(result.taskResults || []));
+  assert.match(result.text, /task1-price/);
+  assert.match(result.text, /task2-volume/);
+  assert.match(result.text, /task3-analysis/);
+  assert.equal((result.text.match(/圖表已產生，系統會隨最終回答附圖，勿自行編造圖片連結。/g) || []).length, 2);
+  assert.doesNotMatch(result.text, /task1-price】子任務未完成/);
+  assert.doesNotMatch(result.text, /task2-volume】子任務未完成/);
+  assert.ok(chartUploads.length >= 1);
+  assert.ok(chartQueries.length >= 1);
+});
+
+test("text 子任務若反覆 act 到上限，優先回傳最後觀察而非步數上限訊息", async () => {
+  const plan = multiPlan([
+    {
+      taskId: "task-chart",
+      mode: "chart",
+      symbols: ["2330"],
+      kind: "kline",
+      metrics: ["price"],
+      startDate: "2025-01-01",
+      endDate: "2025-01-31",
+      reasonCode: "explicit-chart",
+      instruction: "查詢 2330 日 K 線圖",
+    },
+    {
+      taskId: "task-text-loop",
+      mode: "text",
+      symbols: ["2330"],
+      kind: null,
+      metrics: [],
+      startDate: null,
+      endDate: null,
+      reasonCode: "research",
+      instruction: "整理觀察重點",
+    },
+  ]);
+  planScript = async () => planMessage(plan);
+  modelScript = async (messages) => {
+    const user = JSON.stringify(messages.findLast((message) => message.getType() === "human")?.content || "");
+    if (user.includes("子任務 ID：task-text-loop")) {
+      return new AIMessage("{\"decision\":\"act\",\"actionName\":\"query_dataset\",\"actionInput\":{\"data_id\":\"2330\"}} ");
+    }
+    return new AIMessage(`FinMind：測試資料。${disclaimer}`);
+  };
+
+  const result = await createStockResponse({
+    content: "2330 k線 未來目標價",
+    effectiveSymbol: "2330",
+    symbols: ["2330"],
+    now: new Date("2026-01-02"),
+  });
+
+  const textTask = result.taskResults.find((task) => task.taskId === "task-text-loop");
+  assert.ok(textTask);
+  assert.doesNotMatch(textTask.text, /步數上限/);
+  assert.match(textTask.text, /FinMind 2026-12-11：close=100/);
+});
+
 const workflowPrefix = ["check_input", "plan_task", "validate_plan", "announce_plan"];
 const textWorkflowNodes = [...workflowPrefix, "prepare_text", "research_text", "check_output", "build_result"];
 const chartWorkflowNodes = [...workflowPrefix, "render_chart", "summarize_chart", "check_output", "build_result"];
+const multiWorkflowNodes = [...workflowPrefix, "dispatch_tasks", "compose_task_result", "check_output", "build_result"];
 
 test("模組化：原 Agent 入口仍轉匯出同一個委派工具 factory", () => {
   assert.equal(createStockDelegationTool, modularDelegationTool);
@@ -702,7 +884,7 @@ test("資料夾分類：股票公開入口保留原匯出，匯入不提前建�
   assert.equal(chartQueries.length + chartUploads.length, 0);
 });
 
-test("官方 addSequence：保留十個獨立節點與原始互斥分支拓撲，編譯不執行模型或工具", async () => {
+test("官方 addSequence：保留節點獨立與互斥分支拓撲，編譯不執行模型或工具", async () => {
   const workflow = createStockWorkflow({
     content: "2330 營收", effectiveSymbol: "2330", symbols: ["2330"], history: [],
     observability: {}, outputPolicy: { allowChart: true }, now: new Date("2026-01-02"),
@@ -710,13 +892,14 @@ test("官方 addSequence：保留十個獨立節點與原始互斥分支拓撲�
   });
   const graph = await workflow.getGraphAsync();
   assert.deepEqual(Object.keys(graph.nodes).sort(), [...new Set([
-    "__start__", "__end__", ...textWorkflowNodes, ...chartWorkflowNodes,
+    "__start__", "__end__", ...textWorkflowNodes, ...chartWorkflowNodes, ...multiWorkflowNodes,
   ])].sort());
   assert.deepEqual(graph.edges.map(({ source, target }) => `${source}->${target}`).sort(), [
     "__start__->check_input", "check_input->__end__", "check_input->plan_task",
     "plan_task->validate_plan", "validate_plan->announce_plan",
-    "announce_plan->render_chart", "announce_plan->prepare_text",
+    "announce_plan->dispatch_tasks", "announce_plan->render_chart", "announce_plan->prepare_text",
     "render_chart->summarize_chart", "prepare_text->research_text",
+    "dispatch_tasks->compose_task_result", "compose_task_result->check_output",
     "summarize_chart->check_output", "research_text->check_output",
     "check_output->build_result", "build_result->__end__",
   ].sort());

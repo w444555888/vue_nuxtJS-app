@@ -1,4 +1,4 @@
-import { createAgent, tool } from "langchain";
+import { createAgent as createReactAgent, tool } from "langchain";
 import * as z from "zod";
 import { STOCK_AGENT_SYSTEM_PROMPT } from "./prompt.js";
 import { stockTaskToday } from "../workflow/taskPlan.js";
@@ -14,7 +14,7 @@ import { STOCK_AGENT_LIMITS, createStockMiddleware, extractStockAgentText, stock
  * @param {Date} [options.now] - 本輪研究日期
  * @returns {ReturnType<typeof tool>} LangChain 工具；執行後才回傳研究摘要的 JSON 字串
  *
- * 使用官方 createAgent() 執行隔離研究，不自行實作模型／工具迴圈。
+ * 使用 ReAct Agent 執行隔離研究，不自行實作模型／工具迴圈。
  * 每批最多兩項並行、整輪最多四項；子代理無主歷史且不能再委派。
  */
 export const createStockDelegationTool = ({ model, tools, metrics, signal, now = new Date() }) => {
@@ -30,7 +30,7 @@ export const createStockDelegationTool = ({ model, tools, metrics, signal, now =
     try {
       // 不傳入主代理的 messages、history、todos，也不設定 checkpointer。
       const results = await Promise.allSettled(tasks.map(async ({ task, symbol }) => {
-        const worker = createAgent({
+        const worker = createReactAgent({
           model,
           tools,
           systemPrompt: `${STOCK_AGENT_SYSTEM_PROMPT}\n你是獨立研究員，無權再委派。只完成指定工作，回傳精簡結論、數字、資料日期、來源與限制；工具失敗不可假裝成功。摘要最多 2500 字。`,

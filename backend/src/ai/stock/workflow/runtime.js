@@ -6,8 +6,8 @@ export const STOCK_AGENT_LIMITS = Object.freeze({
   modelAttempts: 24,
   toolAttempts: 30,
   mcpQueries: 64,
-  delegatedTasks: 4,
-  parallelTasks: 2,
+  delegatedTasks: 6,
+  parallelTasks: 3,
   recursionLimit: 32,
   timeoutMs: 120_000,
 });

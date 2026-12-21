@@ -7,6 +7,7 @@ import { runObservedStockWorkflow } from "./workflow/observability.js";
 
 // LIMITS 是整輪工作上限；createStockMetrics 建立本輪實際使用量與 Token 統計。
 import { STOCK_AGENT_LIMITS, createStockMetrics } from "./workflow/runtime.js";
+import { buildStockThreadId, getStockLangGraphMemory } from "./memory/langgraphMemory.js";
 
 // 轉匯出原本位於本檔案的委派工具 factory，讓既有呼叫端與測試不必修改匯入路徑。
 // 這行不執行子研究，也不建立本檔案可直接使用的區域變數；主入口不在此呼叫它。
@@ -44,7 +45,18 @@ export { createStockDelegationTool } from "./research/delegation.js";
  *
  * 注意：參數預設值只在欄位為 undefined 時生效，傳入 null 不會套用預設值。
  */
-export const runStockAgent = async ({ content, effectiveSymbol, symbols = [effectiveSymbol].filter(Boolean), history = [], observability = {}, outputPolicy = { allowChart: false }, now = new Date() }) => {
+export const runStockAgent = async ({
+  content,
+  effectiveSymbol,
+  symbols = [effectiveSymbol].filter(Boolean),
+  history = [],
+  observability = {},
+  outputPolicy = { allowChart: false },
+  now = new Date(),
+  threadId,
+  roomId,
+  requestId,
+}) => {
   // 1. 記錄真實開始時間，供觀測模組計算 latencyMs；即使測試指定 now，耗時仍用真實時間。
   const startedAt = Date.now();
 
@@ -57,13 +69,33 @@ export const runStockAgent = async ({ content, effectiveSymbol, symbols = [effec
   // 這是合作式取消：支援 signal 或主動檢查的操作才會中止，不是強制殺掉所有底層工作。
   const signal = AbortSignal.timeout(STOCK_AGENT_LIMITS.timeoutMs);
 
+  const memory = await getStockLangGraphMemory();
+  const resolvedThreadId = buildStockThreadId({ threadId, roomId, requestId, effectiveSymbol });
+
   // 4. 將問題、政策與共用依賴交給工作流；此時只組裝／編譯，尚未開始研究。
   // 模型在輸入通過後才建立，文字工具在計畫驗證後才取得，避免無效請求提前連線。
   // metrics、signal 是執行依賴，不放進 graph state；state 只保存計畫與執行結果等資料。
-  const workflow = createStockWorkflow({ content, effectiveSymbol, symbols, history, observability, outputPolicy, now, metrics, signal });
+  const workflow = createStockWorkflow({
+    content,
+    effectiveSymbol,
+    symbols,
+    history,
+    observability,
+    outputPolicy,
+    now,
+    metrics,
+    signal,
+    checkpointer: memory.checkpointer,
+  });
 
   // 5. 真正執行工作流，觀察進度並回傳最終 result；觀測 callbacks 失敗不取代研究結果。
   // async 函式直接回傳 Promise 仍會等待其完成，失敗也會向外傳遞；此處不需要多加 await。
   // 本入口不再組合文字／圖片、不重跑工作流，也不攔截原始錯誤。
-  return runObservedStockWorkflow(workflow, { signal, observability, metrics, startedAt });
+  return runObservedStockWorkflow(workflow, {
+    signal,
+    observability,
+    metrics,
+    startedAt,
+    threadId: resolvedThreadId,
+  });
 };

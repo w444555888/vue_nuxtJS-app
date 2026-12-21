@@ -5,6 +5,12 @@ import { validateStockTaskPlan, stockTaskPlanChartArgs, stockTaskToday } from ".
 const options = { symbols: ["2330", "2454"], outputPolicy: { allowChart: true }, now: new Date("2026-01-01T18:00:00Z") };
 const chart = { mode: "chart", symbols: ["2330"], kind: "volume", metrics: ["volume"], startDate: "2025-12-01", endDate: "2026-01-02", reasonCode: "time-series" };
 const text = { mode: "text", symbols: ["2330"], kind: null, metrics: [], startDate: null, endDate: null, reasonCode: "definition" };
+const multi = {
+  mode: "multi", symbols: ["2330"], kind: null, metrics: [], startDate: null, endDate: null, reasonCode: "research", tasks: [
+    { taskId: "task-chart", mode: "chart", symbols: ["2330"], kind: "kline", metrics: ["price"], startDate: "2025-12-01", endDate: "2026-01-02", reasonCode: "explicit-chart", instruction: "產生 2330 日 K 線圖並回報趨勢重點" },
+    { taskId: "task-text", mode: "text", symbols: ["2330"], kind: null, metrics: [], startDate: null, endDate: null, reasonCode: "research", instruction: "整理近期營收重點並用文字說明" },
+  ],
+};
 const rejects = (plan, context = options) => assert.throws(() => validateStockTaskPlan(plan, context), { name: "StockTaskPlanError", code: "INVALID_STOCK_TASK_PLAN" });
 
 test("計畫驗證保留原始日期、不裁切、不補值，並凍結執行資料", () => {
@@ -47,6 +53,14 @@ test("模式、種類及指標必須一致，不接受悄悄改圖", () => {
   assert.doesNotThrow(() => validateStockTaskPlan({ ...chart, kind: "kline", metrics: ["price"] }, options));
 });
 
+test("非財務圖表若混入多餘指標，會收斂為對應單一合法指標", () => {
+  const mixedKline = validateStockTaskPlan({ ...chart, kind: "kline", metrics: ["price", "volume"] }, options);
+  assert.deepEqual(mixedKline.metrics, ["price"]);
+
+  const mixedVolume = validateStockTaskPlan({ ...chart, kind: "volume", metrics: ["volume", "price"] }, options);
+  assert.deepEqual(mixedVolume.metrics, ["volume"]);
+});
+
 test("純文字政策優先於模型計畫，禁止偷偷轉圖", () => {
   const context = { ...options, outputPolicy: { allowChart: false } };
   rejects(chart, context);
@@ -79,4 +93,20 @@ test("一般文字或缺股票的澄清可不帶日期，不強制任何圖表",
   assert.deepEqual(validateStockTaskPlan(text, options), text);
   const clarify = { ...text, symbols: [], reasonCode: "needs-clarification" };
   assert.deepEqual(validateStockTaskPlan(clarify, { ...options, symbols: [] }), clarify);
+});
+
+test("多任務計畫會逐項驗證並凍結子任務", () => {
+  const plan = validateStockTaskPlan(multi, options);
+  assert.equal(plan.mode, "multi");
+  assert.equal(plan.tasks.length, 2);
+  assert.ok(Object.isFrozen(plan.tasks));
+  assert.throws(() => { plan.tasks.push({}); });
+  assert.throws(() => { plan.tasks[0].metrics[0] = "volume"; });
+});
+
+test("多任務計畫拒絕重複 taskId、缺 instruction 與不合法子任務", () => {
+  rejects({ ...multi, tasks: [{ ...multi.tasks[0], taskId: "dup" }, { ...multi.tasks[1], taskId: "dup" }] });
+  rejects({ ...multi, tasks: [{ ...multi.tasks[0], instruction: "" }, multi.tasks[1]] });
+  rejects({ ...multi, tasks: [{ ...multi.tasks[0], symbols: ["1101"] }, multi.tasks[1]] });
+  rejects({ ...multi, tasks: [{ ...multi.tasks[0], mode: "text", kind: "kline" }, multi.tasks[1]] });
 });

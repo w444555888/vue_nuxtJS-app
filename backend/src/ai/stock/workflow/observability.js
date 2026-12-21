@@ -9,8 +9,10 @@ const WORKFLOW_PHASES = Object.freeze({
   announce_plan: "execution",
   render_chart: "execution",
   prepare_text: "execution",
+  dispatch_tasks: "execution",
   research_text: "response",
   summarize_chart: "response",
+  compose_task_result: "response",
   check_output: "response",
   build_result: "response",
 });
@@ -18,8 +20,14 @@ const WORKFLOW_PHASES = Object.freeze({
 /** 以框架提供的 state 與完成路徑生成日誌快照；不合併 state，也不是 checkpoint。 */
 const stockWorkflowSnapshot = (node, state, completedNodes, failed = false) => {
   const taskPlan = state.taskPlan || null;
+  const isMulti = taskPlan?.mode === "multi";
+  const multiStarted = ["dispatch_tasks", "compose_task_result"].includes(node);
   const textStarted = ["prepare_text", "research_text"].includes(node);
-  const executionStatus = state.image ? "chart-succeeded"
+  const executionStatus = isMulti
+    ? completedNodes.includes("compose_task_result") ? "multi-completed"
+      : multiStarted ? (failed ? "multi-failed" : "multi-running")
+      : "not-started"
+    : state.image ? "chart-succeeded"
     : node === "render_chart" ? (failed ? "chart-failed" : "chart-running")
     : completedNodes.includes("research_text") ? "text-completed"
     : textStarted ? (failed ? "text-failed" : "text-running")
@@ -52,7 +60,7 @@ const stockWorkflowMetrics = (metrics, startedAt) => ({
  * updates 記完成路徑，values 取完整 state，開始 callback 只補精確失敗位置。
  * @returns {Promise<object>} 工作流已組合完成的 result，錯誤則原樣向外拋出
  */
-export const runObservedStockWorkflow = async (workflow, { signal, observability, metrics, startedAt }) => {
+export const runObservedStockWorkflow = async (workflow, { signal, observability, metrics, startedAt, threadId }) => {
   // 所有進度只存在本次呼叫，不跨請求共用，也不維護 runId 對照表。
   let currentNode = "plan_task";
   let currentState = {};
@@ -70,11 +78,13 @@ export const runObservedStockWorkflow = async (workflow, { signal, observability
   // JavaScript API 是 awaitHandlers，不是 runInline；開始事件先記錄才能精確定位錯誤。
   startHandler.awaitHandlers = true;
   try {
-    const stream = await workflow.stream({}, {
+    const streamConfig = {
       streamMode: ["updates", "values"],
       signal, callbacks: [startHandler], recursionLimit: STOCK_AGENT_LIMITS.recursionLimit,
       runName: "stock-workflow", tags: ["stock", "workflow"],
-    });
+      ...(threadId ? { configurable: { thread_id: threadId } } : {}),
+    };
+    const stream = await workflow.stream({}, streamConfig);
     for await (const [mode, chunk] of stream) {
       if (mode === "values") {
         currentState = chunk;

@@ -89,7 +89,23 @@ JWT_SECRET="你的-super-secret-密鑰"
 PORT=3001
 NODE_ENV=development
 CORS_ORIGIN="http://localhost:3000"
+
+# LangGraph checkpoint（短期執行狀態）
+# 使用 postgres driver 時，直接使用 DATABASE_URL
+STOCK_LANGGRAPH_CHECKPOINTER=on
+STOCK_LANGGRAPH_CHECKPOINTER_DRIVER=postgres
+STOCK_LANGGRAPH_CHECKPOINTER_SCHEMA=langgraph_checkpoint
+
+# LangGraph Store（聊天室股票會話）
+STOCK_LANGGRAPH_STORE=on
+STOCK_LANGGRAPH_STORE_DRIVER=postgres
+STOCK_LANGGRAPH_STORE_SCHEMA=langgraph_store
 ```
+
+補充：
+- 以上 checkpointer 設定不是 Prisma ORM migration 流程。
+- 由 `@langchain/langgraph-checkpoint-postgres` 直接使用連線字串建表與讀寫 checkpoint。
+- 可與 Prisma 共用同一個 PostgreSQL 資料庫，建議用獨立 schema 隔離。
 
 ### 3️⃣ 初始化資料庫
 ```bash

@@ -28,8 +28,9 @@ import { validateStockInput, validateStockOutput } from "./guardrails.js";
 import { createStockTaskPlan, validateStockTaskPlan, stockTaskPlanChartArgs } from "./taskPlan.js";
 // 兩種模型能力：有工具的文字研究，以及沒有工具的圖表摘要。
 import { runStockTextResearch, summarizeStockChart } from "../research/research.js";
+import { runStockReactSubTask } from "../research/reactTaskGraph.js";
 // 執行支援：建立模型、通知觀測，以及在操作前檢查並計入工具／MCP 預算。
-import { createStockModel, notifyStockObservability, reserveStockMcpQuery, reserveStockToolAttempt } from "./runtime.js";
+import { STOCK_AGENT_LIMITS, createStockModel, notifyStockObservability, reserveStockMcpQuery, reserveStockToolAttempt } from "./runtime.js";
 
 // ── 第一部分：本輪工作流的資料袋（state）────────────────────────
 // state 放「問題處理到哪裡、得到什麼結果」。模型、工具、signal、callbacks、預算放 runtime。
@@ -52,15 +53,37 @@ const StockWorkflowState = new StateSchema({
   text: z.string().default(""),
   // 公開回答是否通過輸出規則；初始不放行。
   outputAllowed: z.boolean().default(false),
+  // 多任務子圖每項的最終結果；單一路徑時維持空陣列。
+  taskResults: z.array(z.custom()).default([]),
   // 工具就緒／執行狀態標記；true 不代表每個數字都已通過事實查核。
   mcpToolReady: z.boolean().default(false),
   // 最後交給呼叫端的回覆物件；輸入拒絕時也會在這裡先放安全替代文字。
   result: z.custom().nullable().default(null),
 });
 
+/**
+ * 根據子任務複雜度自動調整並行數：
+ * - 單純任務（少量或同質）維持較低並行，降低工具與模型競爭。
+ * - 混合任務（圖表 + 文字且數量較多）提高並行，縮短整體等待時間。
+ * 最終仍受 STOCK_AGENT_LIMITS.parallelTasks 上限約束。
+ */
+const resolveAdaptiveParallelWorkers = (tasks) => {
+  const total = Array.isArray(tasks) ? tasks.length : 0;
+  if (total <= 0) return 1;
+
+  const chartCount = tasks.filter((task) => task?.mode === "chart").length;
+  const textCount = tasks.filter((task) => task?.mode === "text").length;
+
+  let preferred = 2;
+  if (total >= 3 && chartCount > 0 && textCount > 0) preferred = 3;
+  if (total >= 5) preferred = 4;
+
+  return Math.max(1, Math.min(STOCK_AGENT_LIMITS.parallelTasks, preferred, total));
+};
+
 // ── 第二部分：建立各步驟的函式，這裡還沒有開始執行 ─────────────────
 /**
- * 回傳十個節點函式。建立這個物件不會立刻查資料或呼叫模型；接成圖並執行後才會跑。
+ * 回傳工作流節點函式。建立這個物件不會立刻查資料或呼叫模型；接成圖並執行後才會跑。
  * 函式透過閉包取得本次 runtime：可理解成每個步驟都拿得到本輪的共用工作用品。
  * @param {object} runtime 本輪問題、允許股票、政策、callbacks、預算與中止訊號。
  * @returns {object} 具名節點函式，供下方 addNode／addSequence 註冊。
@@ -136,6 +159,62 @@ const createStockWorkflowNodes = (runtime) => {
       // 與 renderChart 分開：摘要失敗不能重跑查詢／上傳，並仍能記錄產圖成功。
       return { text: await summarizeStockChart(state, runtime) };
     },
+    async dispatchTasks(state) {
+      const tasks = state.taskPlan?.tasks || [];
+      if (!tasks.length) return { taskResults: [], mcpToolReady: false };
+      const hasTextTask = tasks.some((task) => task.mode === "text");
+      const finmindTools = hasTextTask ? await getFinMindLangChainTools() : [];
+      signal.throwIfAborted();
+      const pending = [...tasks];
+      const results = [];
+      const workers = resolveAdaptiveParallelWorkers(tasks);
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (pending.length) {
+          const task = pending.shift();
+          if (!task) continue;
+          signal.throwIfAborted();
+          try {
+            results.push(await runStockReactSubTask({ task, runtime, finmindTools }));
+          } catch (error) {
+            const errorMessage = String(error?.message || error || "unknown").replace(/\s+/g, " ").trim().slice(0, 160);
+            console.warn("[Stock Workflow] multi subtask failed", { taskId: task.taskId, mode: task.mode, error: errorMessage });
+            results.push({
+              taskId: task.taskId,
+              mode: task.mode,
+              kind: task.kind,
+              image: null,
+              mcpToolReady: false,
+              text: "子任務未完成，請縮小問題範圍或指定更明確期間後再試。",
+              errorMessage,
+            });
+          }
+        }
+      }));
+      const order = new Map(tasks.map((task, index) => [task.taskId, index]));
+      results.sort((left, right) => (order.get(left.taskId) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.taskId) ?? Number.MAX_SAFE_INTEGER));
+      return {
+        taskResults: results,
+        image: results.find((item) => item.image)?.image || null,
+        mcpToolReady: results.some((item) => item.mcpToolReady),
+      };
+    },
+    composeTaskResult(state) {
+      const sections = state.taskResults
+        .map((task) => ({
+          task,
+          text: String(task.text || "").trim(),
+        }))
+        .filter((item) => item.text.length > 0)
+        .map((item) => `【${item.task.taskId}】${item.text}`);
+      const text = sections.length
+        ? sections.join("\n\n")
+        : "目前無法產出完整混合分析，請拆分成更小的問題重試。";
+      return {
+        text,
+        image: state.image || state.taskResults.find((item) => item.image)?.image || null,
+        mcpToolReady: state.mcpToolReady || state.taskResults.some((item) => item.mcpToolReady),
+      };
+    },
     // 【共同輸出關卡】檢查研究／摘要文字，保存是否允許輸出；不在這裡組合最終回覆。
     // 這是規則護欄，不是另一個模型，也不是逐筆金融數字的完整事實驗證。
     checkOutput(state) {
@@ -143,17 +222,22 @@ const createStockWorkflowNodes = (runtime) => {
     },
     // 【共同結果組合】依 outputAllowed 選擇正常回覆或安全替代文字；不再呼叫模型。
     buildResult(state) {
+      const isMultiTask = state.taskResults.length > 0;
+      const shouldAppendImageText = Boolean(state.image)
+        && !isMultiTask
+        && state.text !== state.image.text;
       // 真正 imageUrl 由程式保存，不採用模型產出的連結；輸出被拒絕時不附圖。
       // state.outputAllowed ? {...正常結果} : {...替代結果} 是二選一，不是兩份都回傳。
       return { result: state.outputAllowed ? {
         // 有圖且回答不等於程式說明時，追加圖表說明；若本來就用程式說明，避免重複。
-        text: state.image && state.text !== state.image.text ? `${state.text}\n\n${state.image.text}` : state.text,
+        text: shouldAppendImageText ? `${state.text}\n\n${state.image.text}` : state.text,
         // ?.：image 不存在時不存取屬性；|| null：沒有可用網址就回傳 null。
         imageUrl: state.image?.imageUrl || null,
         // 依實際有沒有圖片結果標示回覆路徑，不只依計畫原本選的模式。
         replyPath: state.image ? "langchain-finmind-mcp-chart" : "langchain-finmind-mcp",
         mcpToolReady: state.mcpToolReady,
         taskPlan: state.taskPlan,
+        ...(state.taskResults.length ? { taskResults: state.taskResults } : {}),
       } : {
         // 輸出被拒絕仍屬正常完成，回安全文字；這個分支刻意不提供 imageUrl。
         text: "目前無法確認可靠資料來源，因此不提供保證報酬或無法驗證的投資結論。以上資訊僅供參考，非投資建議。",
@@ -169,15 +253,15 @@ const createStockWorkflowNodes = (runtime) => {
  * 方案 2：固定主 StateGraph＋模組化研究能力。
  * 官方 addSequence 同時註冊具名節點與相鄰邊，不是把多個節點合成一個 Agent。
  * 只用於固定直線段；分支／合流仍明確接邊，保留原十個觀測與失敗邊界。
- * 每請求建立獨立工作流；無 checkpointer、節點重試或回到繪圖的邊。
+ * 每請求建立獨立工作流；可選 checkpointer 供短期執行持久化，不提供節點自動重試或回到繪圖的邊。
  * @param {object} runtime 本次請求專屬的依賴；後續節點才會補入 model 與 tools。
  * @returns {object} 已編譯、可呼叫 invoke／stream 的工作流；建立它不代表已開始執行。
  */
 export const createStockWorkflow = (runtime) => {
-  // 先取得十個函式，這一步不會依物件裡的排列順序把它們全部執行。
+  // 先取得節點函式，這一步不會依物件裡的排列順序把它們全部執行。
   const nodes = createStockWorkflowNodes(runtime);
   // 指定工作流的資料欄位；下方鏈式呼叫是在描述流程，不是在逐行執行研究。
-  return new StateGraph(StockWorkflowState)
+  const graphBuilder = new StateGraph(StockWorkflowState)
     // addNode(流程名稱, 函式)：名稱供接線與日誌使用，函式才是這個步驟要做的工作。
     // 注意傳的是 nodes.checkInput，不是 nodes.checkInput()，所以不會在註冊時立刻執行。
     .addNode("check_input", nodes.checkInput)
@@ -198,6 +282,10 @@ export const createStockWorkflow = (runtime) => {
       ["prepare_text", nodes.prepareText],
       ["research_text", nodes.researchText],
     ])
+    .addSequence([
+      ["dispatch_tasks", nodes.dispatchTasks],
+      ["compose_task_result", nodes.composeTaskResult],
+    ])
     // 共同輸出直線段：先檢查文字，再依檢查結果組合回覆。
     // 四次 addSequence 只各自接好段內的邊，不會自動把四段依序串在一起。
     .addSequence([
@@ -210,14 +298,22 @@ export const createStockWorkflow = (runtime) => {
     // 參數依序是：從哪個節點分支、選目的地的函式、所有可能目的地（不是全部執行）。
     .addConditionalEdges("check_input", (state) => state.inputAllowed ? "plan_task" : END, ["plan_task", END])
     // 第二個分支：依「已驗證計畫」二選一；不是重新詢問模型，也不是關鍵字直接選圖。
-    .addConditionalEdges("announce_plan", (state) => state.taskPlan.mode === "chart" ? "render_chart" : "prepare_text", ["render_chart", "prepare_text"])
+    .addConditionalEdges("announce_plan", (state) => {
+      if (state.taskPlan.mode === "multi") return "dispatch_tasks";
+      return state.taskPlan.mode === "chart" ? "render_chart" : "prepare_text";
+    }, ["dispatch_tasks", "render_chart", "prepare_text"])
     // 互斥分支只會執行其中一條，不能用 addEdge([兩個分支], ...) 等待全部完成。
     // 分別接到同一個輸出關卡：本輪選到哪條，就在那條完成後進入 check_output。
     .addEdge("summarize_chart", "check_output")
     .addEdge("research_text", "check_output")
+    .addEdge("compose_task_result", "check_output")
     // 結果組好就結束，沒有回到規劃／繪圖的邊，避免再次取數或重傳圖片。
     .addEdge("build_result", END)
     // 檢查圖結構並產生可執行工作流；實際執行是在外部呼叫 stream／invoke 時。
-    // 沒有傳 checkpointer，因此這裡不提供工作流持久化或中斷後恢復。
-    .compile();
+    // 若提供 checkpointer，呼叫端需在 RunnableConfig.configurable 傳入 thread_id。
+    ;
+
+  return runtime.checkpointer
+    ? graphBuilder.compile({ checkpointer: runtime.checkpointer })
+    : graphBuilder.compile();
 };

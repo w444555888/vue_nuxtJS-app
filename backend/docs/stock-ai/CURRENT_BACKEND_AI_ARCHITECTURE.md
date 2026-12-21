@@ -80,9 +80,8 @@ backend/
   ├─ mcp-client.test.js             首次並行連線、失敗恢復與快取
   ├─ mcp-observability.test.js      日誌遮蔽、截短與請求關聯
   ├─ stock-mcp-data.test.js         MCP 資料解析、截斷拒絕與查詢驗證
-  ├─ stock-financial-chart.test.js  財務計算、圖表與聊天室整合
-  ├─ customer-service.test.js       客服與共用核心整合測試
-  └─ chat-rag-indexer.test.js       RAG 索引生命週期離線測試
+  └─ stock-financial-chart.test.js  財務計算、圖表與聊天室整合
+
 ```
 
 一般業務的 `auth.js`、`chat.js`、`friends.js`、`profile.js` 等仍留在 `services/`。這些是應用服務，不是 AI副本。AI相關的 `services/groupStockAi.js` 目前也保留，因為它執行聊天室應用整合，不等於 Agent邏輯。

@@ -19,9 +19,20 @@ const resolveStockResponsePolicy = (content) => {
  * @param {object} [options.observability] - 觀測回呼，記錄任務計畫、執行成功與失敗
  * @param {Date} [options.now] - 日期驗證使用的基準時間，可供測試指定；未傳入時由 Agent 使用目前時間
  */
-export const createStockResponse = async ({ content, effectiveSymbol, symbols, history, observability, now }) => {
+export const createStockResponse = async ({ content, effectiveSymbol, symbols, history, observability, now, threadId, roomId, requestId }) => {
   const outputPolicy = resolveStockResponsePolicy(content);
-  const result = await runStockAgent({ content, effectiveSymbol, symbols, history, observability, now, outputPolicy });
+  const result = await runStockAgent({
+    content,
+    effectiveSymbol,
+    symbols,
+    history,
+    observability,
+    now,
+    outputPolicy,
+    threadId,
+    roomId,
+    requestId,
+  });
   return {
     ...result,
     imageUrl: outputPolicy.allowChart ? result.imageUrl || null : null,
