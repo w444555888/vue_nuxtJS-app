@@ -198,9 +198,6 @@ export const useSocket = () => {
         wsLog('initSocket reusing disconnected socket, calling connect()', {
           socketId: socketRef.value.id || null
         })
-        socketRef.value.auth = {
-          token: currentToken
-        }
         socketRef.value.connect()
       }
 
@@ -213,8 +210,10 @@ export const useSocket = () => {
 
     // 使用 token 進行身份驗證，並設置重連選項
     socketRef.value = io(socketUrl, {
-      auth: {
-        token: currentToken
+      auth: (cb) => {
+        cb({
+          token: authStore.token
+        })
       },
       reconnection: true,
       reconnectionDelay: 1000, // 初始重連延遲時間 1 秒
@@ -283,20 +282,26 @@ export const useSocket = () => {
 
     socketRef.value.on('connect_error', (error: any) => {
       isConnectedRef.value = false
+      const errorCode = String(error?.data?.code || '')
       wsLog('socket connect_error', {
         message: error?.message || 'unknown',
+        code: errorCode,
+        data: error?.data,
         description: error?.description,
         context: error?.context
       })
       console.error('Socket 連線失敗(connect_error):', error?.message || error)
       wsLog('connect_error 詳細資訊', {
+        code: errorCode,
+        data: error?.data,
         description: error?.description,
         context: error?.context,
       })
 
       // 後端在握手中間件拒絕連線（token 缺失/過期)，走與 HTTP 401 一致的登出流程。
       const errorMessage = String(error?.message || '')
-      if (errorMessage.includes('未授權')) {
+      const isUnauthorizedCode = errorCode === 'WS_AUTH_MISSING_TOKEN' || errorCode === 'WS_AUTH_INVALID_TOKEN'
+      if (isUnauthorizedCode || errorMessage.includes('未授權')) {
         console.warn('[Socket] 驗證失敗，將清除登入狀態並導向登入頁')
 
         if (socketRef.value) {
@@ -341,6 +346,15 @@ export const useSocket = () => {
 
     socketRef.value.on('error', (error: any) => {
       console.error('Socket 錯誤:', error)
+    })
+
+    socketRef.value.io.on('error', (error: any) => {
+      wsLog('manager error', {
+        message: error?.message || 'unknown',
+        description: error?.description,
+        context: error?.context
+      })
+      console.error('Socket Manager 錯誤:', error?.message || error)
     })
 
     socketRef.value.io.on('reconnect_attempt', (attempt: number) => {

@@ -77,12 +77,18 @@ app.use("/api/ai", aiRoutes);
 
 io.use((socket, next) => {
   try {
+    const createUnauthorizedError = (message, code) => {
+      const error = new Error(message);
+      error.data = { code };
+      return error;
+    };
+
     const authToken = socket.handshake.auth?.token;
     const headerToken = socket.handshake.headers?.authorization?.split(" ")[1];
     const token = authToken || headerToken;
 
     if (!token) {
-      return next(new Error("未授權：ws 缺少 token"));
+      return next(createUnauthorizedError("未授權：ws 缺少 token", "WS_AUTH_MISSING_TOKEN"));
     }
 
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
@@ -95,7 +101,7 @@ io.use((socket, next) => {
     socket.data.username = decoded.username;
     return next();
   } catch (error) {
-    return next(new Error("未授權：ws token 無效或已過期"));
+    return next(createUnauthorizedError("未授權：ws token 無效或已過期", "WS_AUTH_INVALID_TOKEN"));
   }
 });
 
