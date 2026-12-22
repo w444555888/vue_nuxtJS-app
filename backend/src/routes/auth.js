@@ -46,7 +46,7 @@ const clearRefreshTokenCookie = (res) => {
 };
 
 // 註冊
-router.post("/register", async (req, res) => {
+router.post("/register", requireTrustedOrigin, async (req, res) => {
   const { email, username, password } = req.body;
   if (!email || !username || !password) {
     const context = getAuditContextFromRequest(req);
@@ -90,7 +90,7 @@ router.post("/register", async (req, res) => {
 });
 
 // 登入
-router.post("/login", async (req, res) => {
+router.post("/login", requireTrustedOrigin, async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) {
     const context = getAuditContextFromRequest(req);
