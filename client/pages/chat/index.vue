@@ -493,7 +493,7 @@ const deleteRoom = (room: any) => {
       // 刷新聊天室列表
       await chatService.fetchRooms()
     } else {
-      message.error(result.message || '删除失败')
+      message.error(result.message || '刪除失敗')
     }
     openMenu.value = null
     showConfirmModal.value = false
@@ -549,7 +549,7 @@ const sendInvites = async () => {
     showInviteModal.value = false
     selectedFriendsForInvite.value = [] // 關閉後重置
   } else {
-    message.error(result.message || '邀请失败')
+    message.error(result.message || '邀請失敗')
   }
 }
 
@@ -563,7 +563,7 @@ const saveUserProfile = async () => {
     showUserModal.value = false
     userForm.value.newPassword = ''
   } else {
-    message.error(result.message || '更新失败')
+    message.error(result.message || '更新失敗')
   }
 }
 
@@ -577,7 +577,7 @@ const addFriendByEmail = async () => {
     message.success(result.message || '好友請求已發送！')
     newFriendEmail.value = ''
   } else {
-    message.error(result.message || '发送请求失败')
+    message.error(result.message || '發送請求失敗')
   }
 }
 
@@ -588,18 +588,18 @@ const acceptFriend = async (request: any) => {
     // 刷新好友列表和待處理請求
     await Promise.all([loadFriends(), loadPendingRequests()])
   } else {
-    message.error(result.message || '操作失败')
+    message.error(result.message || '操作失敗')
   }
 }
 
 const rejectFriend = async (request: any) => {
   const result = await friendService.rejectFriendRequest(request.id)
   if (result.success) {
-    message.success(result.message || '已拒绝好友请求')
-    // 刷新待处理请求
+    message.success(result.message || '已拒絕好友請求')
+    // 刷新待處理請求
     await loadPendingRequests()
   } else {
-    message.error(result.message || '操作失败')
+    message.error(result.message || '操作失敗')
   }
 }
 
@@ -613,7 +613,7 @@ const removeFriend = (friend: any) => {
       // 刷新好友列表
       await loadFriends()
     } else {
-      message.error(result.message || '删除失败')
+      message.error(result.message || '刪除失敗')
     }
     showConfirmModal.value = false
   }
@@ -664,7 +664,7 @@ const loadFriends = async () => {
   }
 }
 
-// 加载待处理的好友请求
+// 加載待處理的好友請求
 const loadPendingRequests = async () => {
   const result = await friendService.fetchPendingRequests()
   if (result.success) {

@@ -215,7 +215,23 @@ const emit = defineEmits<{
 
 const chatService = useChatService()
 const chatCache = useChatCache()
-const socket = useSocket()
+const {
+  joinPrivateChatWithSeq,
+  leavePrivateChat,
+  sendPrivateMessage,
+  updatePrivateMessage,
+  deletePrivateMessage,
+  onReceivePrivateMessage,
+  onPrivateMessageUpdated,
+  onPrivateMessageDeleted,
+  onPrivateMissedMessages,
+  onConnect,
+  offReceivePrivateMessage,
+  offPrivateMessageUpdated,
+  offPrivateMessageDeleted,
+  offPrivateMissedMessages,
+  offConnect
+} = useSocket()
 const chatStore = useChatStore()
 
 const messages = computed<Message[]>(() => {
@@ -362,7 +378,7 @@ const applyDeletedPrivateMessage = (data: any) => {
 // 加入 WS 私聊會話，並告知後端目前游標以補回之後遺漏的新增訊息。
 const joinPrivateChatAndReplayMissedMessages = () => {
   // Snapshot + WS：私聊先補差異，再回到即時推送。
-  socket.joinPrivateChatWithSeq(
+  joinPrivateChatWithSeq(
     props.currentUserId,
     props.friend.id,
     getLastMessageSeq(messages.value)
@@ -403,31 +419,31 @@ const closeChat = () => {
   hideContextMenu()
 
   if (messageListener) {
-    socket.offReceivePrivateMessage(messageListener)
+    offReceivePrivateMessage(messageListener)
     messageListener = null
   }
 
   if (privateMessageUpdatedListener) {
-    socket.offPrivateMessageUpdated(privateMessageUpdatedListener)
+    offPrivateMessageUpdated(privateMessageUpdatedListener)
     privateMessageUpdatedListener = null
   }
 
   if (privateMessageDeletedListener) {
-    socket.offPrivateMessageDeleted(privateMessageDeletedListener)
+    offPrivateMessageDeleted(privateMessageDeletedListener)
     privateMessageDeletedListener = null
   }
 
   if (privateMissedMessagesListener) {
-    socket.offPrivateMissedMessages(privateMissedMessagesListener)
+    offPrivateMissedMessages(privateMissedMessagesListener)
     privateMissedMessagesListener = null
   }
 
   if (connectListener) {
-    socket.offConnect(connectListener)
+    offConnect(connectListener)
     connectListener = null
   }
 
-  socket.leavePrivateChat(props.friend.id)
+  leavePrivateChat(props.friend.id)
   emit('close')
 }
 
@@ -471,7 +487,7 @@ const sendMessage = async () => {
     }
 
     // 通過 Socket 發送，後端統一寫入資料庫與廣播
-    const result = await socket.sendPrivateMessage(
+    const result = await sendPrivateMessage(
       props.currentUserId, 
       props.friend.id, 
       content,
@@ -510,7 +526,7 @@ const submitEdit = async () => {
   }
 
   try {
-    const result = await socket.updatePrivateMessage(
+    const result = await updatePrivateMessage(
       props.currentUserId,
       props.friend.id,
       editingMessage.value.id,
@@ -542,7 +558,7 @@ const removePrivateMessage = async () => {
   }
 
   try {
-    const result = await socket.deletePrivateMessage(
+    const result = await deletePrivateMessage(
       props.currentUserId,
       props.friend.id,
       contextMenu.value.message.id
@@ -564,15 +580,15 @@ const removePrivateMessage = async () => {
 const setupMessageListener = () => {
   // 先移除舊監聽器
   if (messageListener) {
-    socket.offReceivePrivateMessage(messageListener)
+    offReceivePrivateMessage(messageListener)
   }
 
   if (privateMessageUpdatedListener) {
-    socket.offPrivateMessageUpdated(privateMessageUpdatedListener)
+    offPrivateMessageUpdated(privateMessageUpdatedListener)
   }
 
   if (privateMessageDeletedListener) {
-    socket.offPrivateMessageDeleted(privateMessageDeletedListener)
+    offPrivateMessageDeleted(privateMessageDeletedListener)
   }
 
   // 創建新監聽器
@@ -588,12 +604,12 @@ const setupMessageListener = () => {
     applyDeletedPrivateMessage(data)
   }
 
-  socket.onReceivePrivateMessage(messageListener)
+  onReceivePrivateMessage(messageListener)
   if (privateMessageUpdatedListener) {
-    socket.onPrivateMessageUpdated(privateMessageUpdatedListener)
+    onPrivateMessageUpdated(privateMessageUpdatedListener)
   }
   if (privateMessageDeletedListener) {
-    socket.onPrivateMessageDeleted(privateMessageDeletedListener)
+    onPrivateMessageDeleted(privateMessageDeletedListener)
   }
 }
 
@@ -648,7 +664,7 @@ watch(
   () => props.friend.id,
   async (newFriendId, oldFriendId) => {
     if (oldFriendId) {
-      socket.leavePrivateChat(oldFriendId)
+      leavePrivateChat(oldFriendId)
     }
 
     messageContent.value = ''
@@ -677,38 +693,38 @@ onMounted(() => {
     void syncPrivateSnapshotAndJoin()
   }
 
-  socket.onPrivateMissedMessages(privateMissedMessagesListener)
-  socket.onConnect(connectListener)
+  onPrivateMissedMessages(privateMissedMessagesListener)
+  onConnect(connectListener)
   setupMessageListener()
   void syncPrivateSnapshotAndJoin()
 })
 
 onUnmounted(() => {
   hideContextMenu()
-  socket.leavePrivateChat(props.friend.id)
+  leavePrivateChat(props.friend.id)
 
   if (messageListener) {
-    socket.offReceivePrivateMessage(messageListener)
+    offReceivePrivateMessage(messageListener)
     messageListener = null
   }
 
   if (privateMissedMessagesListener) {
-    socket.offPrivateMissedMessages(privateMissedMessagesListener)
+    offPrivateMissedMessages(privateMissedMessagesListener)
     privateMissedMessagesListener = null
   }
 
   if (privateMessageUpdatedListener) {
-    socket.offPrivateMessageUpdated(privateMessageUpdatedListener)
+    offPrivateMessageUpdated(privateMessageUpdatedListener)
     privateMessageUpdatedListener = null
   }
 
   if (privateMessageDeletedListener) {
-    socket.offPrivateMessageDeleted(privateMessageDeletedListener)
+    offPrivateMessageDeleted(privateMessageDeletedListener)
     privateMessageDeletedListener = null
   }
 
   if (connectListener) {
-    socket.offConnect(connectListener)
+    offConnect(connectListener)
     connectListener = null
   }
 })

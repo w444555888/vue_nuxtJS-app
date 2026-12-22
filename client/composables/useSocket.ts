@@ -15,19 +15,20 @@ const connectListenerMap = new WeakMap<
 >()
 
 const DEFAULT_ACK_TIMEOUT_MS = 8000
-let wsTraceEnabled = false
+let wsLogEnabled = false
+const WS_LOG_PREFIX = 'Socket:debug'
 
-const wsTrace = (message: string, details?: Record<string, any>) => {
-  if (!wsTraceEnabled) {
+const wsLog = (message: string, details?: unknown) => {
+  if (!wsLogEnabled) {
     return
   }
 
-  if (details) {
-    console.info(`[WS_TRACE] ${message}`, details)
+  if (typeof details === 'undefined') {
+    console.info(`[${WS_LOG_PREFIX}] ${message}`)
     return
   }
 
-  console.info(`[WS_TRACE] ${message}`)
+  console.info(`[${WS_LOG_PREFIX}] ${message}`, details)
 }
 
 const getConnectedSocket = () => {
@@ -40,7 +41,7 @@ const getConnectedSocket = () => {
 const emitIfConnected = (event: string, payload: any, options?: { volatile?: boolean }) => {
   const socket = getConnectedSocket()
   if (!socket) {
-    wsTrace('emit skipped: socket not connected', {
+    wsLog('emit skipped: socket not connected', {
       event,
       hasSocket: Boolean(socketRef.value),
       connected: Boolean(socketRef.value?.connected)
@@ -49,9 +50,10 @@ const emitIfConnected = (event: string, payload: any, options?: { volatile?: boo
     return false
   }
 
-  // 最佳努力送出，來不及就直接丟棄，不保證到達
+  // volatile：非可靠傳送模式。
+  // 如果目前無法傳送事件，Socket.IO 允許直接丟棄，不會保留等待重新連線後補送。
   if (options?.volatile) {
-    wsTrace('emit volatile', {
+    wsLog('emit volatile', {
       event,
       socketId: socket.id
     })
@@ -59,11 +61,14 @@ const emitIfConnected = (event: string, payload: any, options?: { volatile?: boo
     return true
   }
 
-  wsTrace('emit', {
+  wsLog('emit', {
     event,
     socketId: socket.id
   })
-  // 可靠一點，會盡量送出去
+  
+  // 一般事件傳送模式。
+  // 如果 Socket 暫時斷線，事件會暫存在傳送佇列中，待重新連線後嘗試送出。
+  // 注意：不代表伺服器一定收到或處理完成。
   socket.emit(event, payload)
   return true
 }
@@ -79,13 +84,13 @@ const emitWithAck = <T = any>(event: string, payload: any, timeoutMs = DEFAULT_A
   return new Promise((resolve, reject) => {
     const socket = getConnectedSocket()
     if (!socket) {
-      wsTrace('ack emit blocked: socket not connected', { event })
+      wsLog('ack emit blocked: socket not connected', { event })
       reject(new Error('Socket 尚未連接'))
       return
     }
 
     const startedAt = Date.now()
-    wsTrace('ack emit start', {
+    wsLog('ack emit start', {
       event,
       socketId: socket.id,
       timeoutMs
@@ -105,7 +110,7 @@ const emitWithAck = <T = any>(event: string, payload: any, timeoutMs = DEFAULT_A
 
       settled = true
       cleanup()
-      wsTrace('ack emit disconnected', {
+      wsLog('ack emit disconnected', {
         event,
         socketId: socket.id,
         reason,
@@ -123,7 +128,7 @@ const emitWithAck = <T = any>(event: string, payload: any, timeoutMs = DEFAULT_A
 
       settled = true
       cleanup()
-      wsTrace('ack emit client-timeout', {
+      wsLog('ack emit client-timeout', {
         event,
         socketId: socket.id,
         elapsedMs: Date.now() - startedAt
@@ -143,7 +148,7 @@ const emitWithAck = <T = any>(event: string, payload: any, timeoutMs = DEFAULT_A
       cleanup()
 
       if (error) {
-        wsTrace('ack emit failed', {
+        wsLog('ack emit failed', {
           event,
           socketId: socket.id,
           elapsedMs: Date.now() - startedAt,
@@ -153,7 +158,7 @@ const emitWithAck = <T = any>(event: string, payload: any, timeoutMs = DEFAULT_A
         return
       }
 
-      wsTrace('ack emit success', {
+      wsLog('ack emit success', {
         event,
         socketId: socket.id,
         elapsedMs: Date.now() - startedAt
@@ -171,20 +176,7 @@ export const useSocket = () => {
 
   const socketUrl = config.public.socketUrl || 'http://127.0.0.1:3001'
   const wsDebugEnabled = Boolean(config.public.wsDebug)
-  wsTraceEnabled = wsDebugEnabled
-
-  const wsDebugLog = (message: string, details?: any) => {
-    if (!wsDebugEnabled) {
-      return
-    }
-
-    if (typeof details === 'undefined') {
-      console.info(`[Socket:debug] ${message}`)
-      return
-    }
-
-    console.info(`[Socket:debug] ${message}`, details)
-  }
+  wsLogEnabled = wsDebugEnabled
 
   // 初始化 Socket 連接（WebSocket 優先；連線中斷時由 Socket.IO 負責重連）
   const initSocket = () => {
@@ -193,17 +185,17 @@ export const useSocket = () => {
 
     // 如果 socket 已存在但 token 變了（登出或切換帳號），斷開並重新連接
     if (socketRef.value && lastTokenRef && lastTokenRef !== currentToken) {
-      wsTrace('initSocket token changed, recreate socket', {
+      wsLog('initSocket token changed, recreate socket', {
         hasSocket: true
       })
-      wsDebugLog('Token 變化，重新連接...')
+      wsLog('Token 變化，重新連接...')
       socketRef.value.disconnect()
       socketRef.value = null
     }
 
     if (socketRef.value) {
       if (!socketRef.value.connected) {
-        wsTrace('initSocket reusing disconnected socket, calling connect()', {
+        wsLog('initSocket reusing disconnected socket, calling connect()', {
           socketId: socketRef.value.id || null
         })
         socketRef.value.auth = {
@@ -212,7 +204,7 @@ export const useSocket = () => {
         socketRef.value.connect()
       }
 
-      wsTrace('initSocket skipped: socket instance already exists', {
+      wsLog('initSocket skipped: socket instance already exists', {
         connected: socketRef.value.connected,
         socketId: socketRef.value.id || null
       })
@@ -234,20 +226,16 @@ export const useSocket = () => {
 
     socketRef.value.on('connect', () => {
       isConnectedRef.value = true
-      wsTrace('socket connected', {
+      wsLog('socket connected', {
         socketId: socketRef.value?.id || null,
         recovered: Boolean(socketRef.value?.recovered)
       })
       const isRecovered = Boolean(socketRef.value?.recovered)
-      wsDebugLog('socket connected', {
-        socketId: socketRef.value?.id || null,
-        recovered: isRecovered
-      })
 
       if (isRecovered) {
-        wsDebugLog('連線狀態恢復成功，斷線期間漏掉的事件將由 Socket.IO 補送')
+        wsLog('連線狀態恢復成功，斷線期間漏掉的事件將由 Socket.IO 補送')
       } else {
-        wsDebugLog('非恢復連線（首次連線或恢復失敗），維持既有 Snapshot + lastSeq 補償流程')
+        wsLog('非恢復連線（首次連線或恢復失敗），維持既有 Snapshot + lastSeq 補償流程')
       }
 
       if (pendingJoinIntent) {
@@ -255,7 +243,7 @@ export const useSocket = () => {
         pendingJoinIntent = null
 
         if (intent.type === 'room') {
-          wsTrace('flush pending join_room', {
+          wsLog('flush pending join_room', {
             userId: intent.userId,
             roomId: intent.roomId,
             lastSeq: intent.lastSeq,
@@ -267,7 +255,7 @@ export const useSocket = () => {
             lastSeq: intent.lastSeq
           })
         } else {
-          wsTrace('flush pending join_private_chat', {
+          wsLog('flush pending join_private_chat', {
             userId: intent.userId,
             friendId: intent.friendId,
             lastSeq: intent.lastSeq,
@@ -283,25 +271,25 @@ export const useSocket = () => {
 
       const engine = socketRef.value?.io.engine
       if (engine) {
-        wsDebugLog(`transport=${engine.transport.name}`)
+        wsLog(`transport=${engine.transport.name}`)
         engine.once('upgrade', () => {
-          wsDebugLog(`transport 升級為 ${engine.transport.name}`)
+          wsLog(`transport 升級為 ${engine.transport.name}`)
         })
         engine.once('close', (reason: string) => {
-          wsDebugLog(`底層連線關閉: ${reason}`)
+          wsLog(`底層連線關閉: ${reason}`)
         })
       }
     })
 
     socketRef.value.on('connect_error', (error: any) => {
       isConnectedRef.value = false
-      wsTrace('socket connect_error', {
+      wsLog('socket connect_error', {
         message: error?.message || 'unknown',
         description: error?.description,
         context: error?.context
       })
       console.error('Socket 連線失敗(connect_error):', error?.message || error)
-      wsDebugLog('connect_error 詳細資訊', {
+      wsLog('connect_error 詳細資訊', {
         description: error?.description,
         context: error?.context,
       })
@@ -333,18 +321,14 @@ export const useSocket = () => {
 
     socketRef.value.on('disconnect', (reason: string, details?: any) => {
       isConnectedRef.value = false
-      wsTrace('socket disconnected', {
+      wsLog('socket disconnected', {
         reason,
         message: details?.message,
         description: details?.description,
         context: details?.context,
         socketId: socketRef.value?.id || null
       })
-      wsDebugLog('socket disconnected', {
-        reason,
-        socketId: socketRef.value?.id || null
-      })
-      wsDebugLog('disconnect 詳細資訊', {
+      wsLog('disconnect 詳細資訊', {
         message: details?.message,
         description: details?.description,
         context: details?.context,
@@ -360,19 +344,19 @@ export const useSocket = () => {
     })
 
     socketRef.value.io.on('reconnect_attempt', (attempt: number) => {
-      wsDebugLog(`嘗試重連 (${attempt})`)
+      wsLog(`嘗試重連 (${attempt})`)
     })
 
     socketRef.value.io.on('reconnect', (attempt: number) => {
-      wsDebugLog(`重連成功 (attempt=${attempt})`)
+      wsLog(`重連成功 (attempt=${attempt})`)
     })
 
     socketRef.value.io.on('reconnect_error', (error: any) => {
-      wsDebugLog('重連失敗', error?.message || error)
+      wsLog('重連失敗', error?.message || error)
     })
 
     socketRef.value.io.on('reconnect_failed', () => {
-      wsDebugLog('已達重連上限，停止重連')
+      wsLog('已達重連上限，停止重連')
     })
   }
 
@@ -446,7 +430,7 @@ export const useSocket = () => {
 
   // Snapshot + WS：加入時帶上 lastSeq，讓後端先補發遺失事件再接即時流。
   const joinRoom = (userId: number, roomId: number, lastSeq: number = 0) => {
-    wsTrace('join_room requested', {
+    wsLog('join_room requested', {
       userId,
       roomId,
       lastSeq,
@@ -464,7 +448,7 @@ export const useSocket = () => {
         roomId,
         lastSeq
       }
-      wsTrace('queue pending join_room', payload)
+      wsLog('queue pending join_room', payload)
       initSocket()
       return
     }
@@ -614,6 +598,10 @@ export const useSocket = () => {
 
   const onConnect = (callback: (recovered: boolean) => void) => {
     if (socketRef.value) {
+  
+      // 每次呼叫 onConnect() 都會建立一個新的函式實例。
+      // 透過 JavaScript 閉包（Closure），記住當次傳入的 callback。
+      // 因此不同呼叫者（A、B、C）會有各自獨立的 wrappedListener。
       const wrappedListener = () => {
         callback(Boolean(socketRef.value?.recovered))
       }
@@ -652,7 +640,7 @@ export const useSocket = () => {
 
   const joinPrivateChatWithSeq = (userId: number, friendId: number, lastSeq: number = 0) => {
     // Snapshot + WS：私聊重入時使用 lastSeq 續傳未收消息。
-    wsTrace('join_private_chat requested', {
+    wsLog('join_private_chat requested', {
       userId,
       friendId,
       lastSeq,
@@ -670,7 +658,7 @@ export const useSocket = () => {
         friendId,
         lastSeq
       }
-      wsTrace('queue pending join_private_chat', payload)
+      wsLog('queue pending join_private_chat', payload)
       initSocket()
       return
     }
