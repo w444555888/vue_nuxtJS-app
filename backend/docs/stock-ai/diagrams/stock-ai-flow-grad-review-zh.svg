@@ -1,0 +1,131 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1900" height="3000" viewBox="0 0 1900 3000">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f5f9ff"/>
+      <stop offset="100%" stop-color="#eef8f1"/>
+    </linearGradient>
+    <linearGradient id="head" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0f4c81"/>
+      <stop offset="100%" stop-color="#1f7a8c"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="10" markerHeight="10" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#244"/>
+    </marker>
+    <style>
+      .title { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 46px; font-weight: 700; fill: #fff; }
+      .subtitle { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 24px; fill: #eaf6ff; }
+      .lane { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 24px; font-weight: 700; fill: #355; }
+      .t { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 26px; font-weight: 700; fill: #0f3555; }
+      .s { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 20px; fill: #1b2f3a; }
+      .note { font-family: "Microsoft JhengHei", "Noto Sans TC", "Segoe UI", sans-serif; font-size: 19px; fill: #3a2f00; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1900" height="3000" fill="url(#bg)"/>
+  <rect x="70" y="40" width="1760" height="150" rx="24" fill="url(#head)"/>
+  <text x="110" y="110" class="title">股票 AI 完整流程圖</text>
+  <text x="110" y="155" class="subtitle">技術流程、分支、錯誤回退、可檢核項目</text>
+
+  <text x="120" y="250" class="lane">A. 聊天室協調層（groupStockAi.js）</text>
+  <text x="1020" y="250" class="lane">B. Agent 工作流層（stock/response -> agent -> workflow）</text>
+
+  <rect x="90" y="280" width="760" height="150" rx="16" fill="#fff" stroke="#b8d5ea" stroke-width="3"/>
+  <text x="120" y="330" class="t">1) 入口事件</text>
+  <text x="120" y="365" class="s">Socket 收到聊天室訊息 -> triggerGroupStockAiReply(roomId, content, io)</text>
+  <text x="120" y="398" class="s">建立 requestId、準備後續 observability context</text>
+
+  <line x1="470" y1="430" x2="470" y2="490" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="90" y="490" width="760" height="190" rx="16" fill="#fff" stroke="#b8d5ea" stroke-width="3"/>
+  <text x="120" y="540" class="t">2) 會話狀態整合</text>
+  <text x="120" y="575" class="s">先讀 L2：loadStockRoomSessionFromStore(roomId)</text>
+  <text x="120" y="608" class="s">再讀 L1：getRoomStockSession(roomId)</text>
+  <text x="120" y="641" class="s">resolveAuthoritativeSession 以 updatedAt 最新者為準</text>
+
+  <line x1="470" y1="680" x2="470" y2="740" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="90" y="740" width="760" height="220" rx="16" fill="#fff" stroke="#b8d5ea" stroke-width="3"/>
+  <text x="120" y="790" class="t">3) 觸發與前置判斷</text>
+  <text x="120" y="825" class="s">shouldTriggerStockAi(content, hasActiveSession)</text>
+  <text x="120" y="858" class="s">解析指令：reset / end；解析股票：extractSymbols(content)</text>
+  <text x="120" y="891" class="s">決定 primarySymbol、querySymbols、relevantHistory</text>
+  <text x="120" y="924" class="s">若無有效標的且非延續對話：回傳引導訊息並結束</text>
+
+  <line x1="850" y1="850" x2="1000" y2="850" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="1000" y="730" width="810" height="220" rx="16" fill="#fff" stroke="#badfc8" stroke-width="3"/>
+  <text x="1030" y="780" class="t">4) 產生任務計畫（Planning）</text>
+  <text x="1030" y="815" class="s">createStockResponse -> runStockAgent -> workflow.plan_task</text>
+  <text x="1030" y="848" class="s">輸出 taskPlan：mode(text/chart/multi)、symbols、期間、指標</text>
+  <text x="1030" y="881" class="s">同時寫 STOCK_TASK_PLAN 觀測紀錄（onPlan）</text>
+  <text x="1030" y="914" class="s">若規劃失敗：拋 StockTaskPlanError 由外層回退文字</text>
+
+  <line x1="1405" y1="950" x2="1405" y2="1020" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="1000" y="1020" width="810" height="220" rx="16" fill="#fff" stroke="#badfc8" stroke-width="3"/>
+  <text x="1030" y="1070" class="t">5) 計畫驗證（Validation）</text>
+  <text x="1030" y="1105" class="s">驗證 symbol 格式、日期真實性、起訖順序、上限區間</text>
+  <text x="1030" y="1138" class="s">驗證 mode/kind/metrics 的一致性與輸出政策</text>
+  <text x="1030" y="1171" class="s">驗證失敗：不查 MCP、不上傳圖片，直接回退安全訊息</text>
+  <text x="1030" y="1204" class="s">驗證成功：進入執行分支</text>
+
+  <line x1="1405" y1="1240" x2="1405" y2="1320" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <polygon points="1405,1320 1625,1460 1405,1600 1185,1460" fill="#fff" stroke="#9abf9f" stroke-width="3"/>
+  <text x="1318" y="1452" class="t">6) 分支路由</text>
+  <text x="1300" y="1490" class="s">text / chart / multi</text>
+
+  <line x1="1185" y1="1460" x2="920" y2="1460" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+  <text x="1020" y="1430" class="s">text 或 multi 的文字子任務</text>
+  <rect x="420" y="1360" width="500" height="230" rx="16" fill="#fff" stroke="#badfc8" stroke-width="3"/>
+  <text x="450" y="1410" class="t">7A) 文字研究分支</text>
+  <text x="450" y="1445" class="s">prepare_text -> research_text</text>
+  <text x="450" y="1478" class="s">透過 tools/finmind.js 使用 MCP 工具</text>
+  <text x="450" y="1511" class="s">可委派子研究 delegation.js（受總預算限制）</text>
+  <text x="450" y="1544" class="s">輸出摘要文字 + 免責聲明 + 來源資訊</text>
+
+  <line x1="1625" y1="1460" x2="1840" y2="1460" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+  <text x="1670" y="1430" class="s">chart 或 multi 的圖表子任務</text>
+  <rect x="1180" y="1660" width="630" height="250" rx="16" fill="#fff" stroke="#badfc8" stroke-width="3"/>
+  <text x="1210" y="1710" class="t">7B) 受控圖表分支</text>
+  <text x="1210" y="1745" class="s">render_stock_chart 單次執行（不可任意多次重畫）</text>
+  <text x="1210" y="1778" class="s">charts/* 查 MCP 資料 -> 數據驗證 -> ECharts SVG</text>
+  <text x="1210" y="1811" class="s">Cloudinary 上傳 -> imageUrl</text>
+  <text x="1210" y="1844" class="s">若失敗：保留可觀測錯誤，不偽造圖表</text>
+
+  <line x1="670" y1="1590" x2="670" y2="1980" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+  <line x1="1495" y1="1910" x2="1495" y2="1980" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+  <line x1="670" y1="1980" x2="1070" y2="1980" stroke="#244" stroke-width="4"/>
+  <line x1="1495" y1="1980" x2="1070" y2="1980" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="740" y="2010" width="730" height="220" rx="16" fill="#fff" stroke="#b8d5ea" stroke-width="3"/>
+  <text x="770" y="2060" class="t">8) 組裝最終回覆</text>
+  <text x="770" y="2095" class="s">回傳：text + 可選 imageUrl + replyPath + outputMode + mcpToolReady</text>
+  <text x="770" y="2128" class="s">成功/失敗都記錄 LLM_METRIC；最外層寫 LLM_FLOW</text>
+  <text x="770" y="2161" class="s">若內容空白：fallback 為「目前無法取得股票資料」</text>
+
+  <line x1="1105" y1="2230" x2="1105" y2="2300" stroke="#244" stroke-width="4" marker-end="url(#arrow)"/>
+
+  <rect x="740" y="2300" width="730" height="250" rx="16" fill="#fff" stroke="#b8d5ea" stroke-width="3"/>
+  <text x="770" y="2350" class="t">9) 持久化與推送</text>
+  <text x="770" y="2385" class="s">setRoomStockSession(...) 更新 L1 快取</text>
+  <text x="770" y="2418" class="s">saveStockRoomSessionToStore(...) 寫入 L2（失敗則警告、不中斷）</text>
+  <text x="770" y="2451" class="s">Prisma 建立 bot 訊息 + socket emit receive_message</text>
+  <text x="770" y="2484" class="s">finally 發送 stock_ai_status = idle（避免狀態卡住）</text>
+
+  <rect x="80" y="2590" width="1740" height="340" rx="18" fill="#fffdf0" stroke="#ddc978" stroke-width="3"/>
+  <text x="120" y="2650" class="t">可檢核測試項目（對照本流程）</text>
+  <text x="120" y="2690" class="note">T1 觸發門檻：一般聊天內容不進入股票 AI（步驟 3）。</text>
+  <text x="120" y="2722" class="note">T2 會話一致性：L2 與 L1 同時存在時採最新 updatedAt（步驟 2）。</text>
+  <text x="120" y="2754" class="note">T3 驗證前阻擋：非法代號/日期/指標不允許查 MCP（步驟 5）。</text>
+  <text x="120" y="2786" class="note">T4 分支隔離：text 分支不應上傳圖表；chart 分支不執行工具亂查（步驟 7A/7B）。</text>
+  <text x="120" y="2818" class="note">T5 圖表受控：每輪單次 render_stock_chart，且期間上限生效（步驟 7B）。</text>
+  <text x="980" y="2690" class="note">T6 可觀測性：STOCK_TASK_PLAN / LLM_METRIC / LLM_FLOW 可追溯（步驟 4/8）。</text>
+  <text x="980" y="2722" class="note">T7 故障回退：StockTaskPlanError、模型失敗、MCP失敗皆有安全文案（步驟 8）。</text>
+  <text x="980" y="2754" class="note">T8 終態正確：無論成功或失敗，stock_ai_status 最終必為 idle（步驟 9）。</text>
+  <text x="980" y="2786" class="note">T9 持久化：訊息寫入資料庫成功且 session 寫回 L1/L2（步驟 9）。</text>
+  <text x="980" y="2818" class="note">T10 命令行為：reset/end 指令可清 session 並回覆提示（步驟 3）。</text>
+
+  <text x="1450" y="2960" class="subtitle" fill="#4b6">Generated: 2026-12-23</text>
+</svg>

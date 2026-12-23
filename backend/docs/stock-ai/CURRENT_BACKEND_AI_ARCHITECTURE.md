@@ -227,7 +227,7 @@ sequenceDiagram
 
 ## 6. 狀態與資料生命週期
 
-- 股票 Session存在 `conversation/session.js` 的程序內 `Map`，TTL 15分鐘，最多保留4輪問答，每輪問題/回答各截短至600字；另保存多股票比較標的供後續追問。
+- 股票 Session存在 `memory/langgraphMemory.js` 的程序內 `Map`（L1）與 LangGraph store（L2），TTL 15分鐘，最多保留4輪問答，每輪問題/回答各截短至600字；另保存多股票比較標的供後續追問。
 - 因 Session是記憶體狀態，後端重啟會清除；多個 Node/PM2 instances不會共享狀態，也沒有資料庫持久化。
 - 股票 Bot訊息使用 Prisma持久化到聊天室訊息資料表；Session本身不持久化。
 - `mcp/client.js`使用模組變數單例連線，共用首次連線 promise 避免並行啟動多個子程序，失敗可再次連線；`src/index.js`在 HTTP服務啟動後預熱 MCP，失敗會記錄錯誤。

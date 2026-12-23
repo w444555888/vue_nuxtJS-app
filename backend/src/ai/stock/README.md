@@ -20,14 +20,14 @@
 | workflow | 整輪怎麼跑、能做多少工作 | [主工作流](workflow/workflow.js)、[任務計畫](workflow/taskPlan.js)、[護欄](workflow/guardrails.js)、[執行依賴](workflow/runtime.js)、[觀測](workflow/observability.js) |
 | research | 模型如何研究與整理答案 | [主研究／摘要](research/research.js)、[子研究委派](research/delegation.js)、[提示詞](research/prompt.js) |
 | charts | MCP 資料如何變成可靠的圖表輸入與圖片 | [股價／成交量圖](charts/chart.js)、[財務圖](charts/financialChart.js)、[財務計算](charts/financialData.js)、[MCP 查詢／解析](charts/mcpData.js) |
-| conversation | 何時觸發、如何延續追問 | [意圖](conversation/intent.js)、[觸發](conversation/trigger.js)、[Session](conversation/session.js) |
+| conversation | 何時觸發、如何延續追問 | [意圖](conversation/intent.js)、[觸發](conversation/trigger.js)、[Session 快取](memory/langgraphMemory.js) |
 | tools | 哪些工具可以被執行 | [FinMind adapter](tools/finmind.js)、[受控圖表工具](tools/chart.js) |
 
 ## 三個容易混淆的邊界
 
 - **workflow 是主控流程，不是另一種模型。** LangGraph 管順序與 state，LangChain 的 `createAgent()` 管內層模型／工具迴圈。
 - **charts 是繪圖能力，tools 是工具入口。** 圖表工具接收已驗證參數後呼叫圖表模組；不讓模型提供數值陣列、任意程式或圖片網址。
-- **conversation 是近期對話機制，不是工作流 checkpoint。** Session 管觸發與追問，工作流仍沒有持久化或中斷後恢復。
+- **conversation 是近期對話機制，不是工作流 checkpoint。** Session 管觸發與追問（快取與 store 在 `memory/langgraphMemory.js`），工作流仍沒有持久化或中斷後恢復。
 
 ## 保持不變的公開入口
 

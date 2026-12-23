@@ -6,11 +6,6 @@ import { scheduleRoomMessageIndex } from "./chatRag/indexer.js";
 import { GEMINI_MODEL, isTransientGeminiOverload } from "../ai/core/gemini.js";
 import { extractSymbols } from "../ai/stock/conversation/intent.js";
 import {
-  clearRoomStockSession,
-  getRoomStockSession,
-  setRoomStockSession,
-} from "../ai/stock/conversation/session.js";
-import {
   isStockSessionEndMessage,
   isStockSessionResetMessage,
   shouldTriggerStockAi,
@@ -18,9 +13,13 @@ import {
 import { createStockResponse } from "../ai/stock/response.js";
 import {
   buildStockThreadId,
+  cacheRoomStockSession,
+  clearRoomStockSession,
   clearStockRoomSessionFromStore,
+  getRoomStockSession,
   loadStockRoomSessionFromStore,
   saveStockRoomSessionToStore,
+  setRoomStockSession,
 } from "../ai/stock/memory/langgraphMemory.js";
 import { withFinMindMcpLogContext } from "../../mcp/observability.js";
 
@@ -115,26 +114,53 @@ const emitBotMessage = (io, roomId, botMessage) => {
   });
 };
 
+const parseSessionTime = (session) => {
+  const timestamp = Date.parse(session?.updatedAt || "");
+  return Number.isFinite(timestamp) ? timestamp : Number.NEGATIVE_INFINITY;
+};
+
+const resolveAuthoritativeSession = ({ storeSession, memorySession }) => {
+  if (storeSession && memorySession) {
+    return parseSessionTime(storeSession) >= parseSessionTime(memorySession)
+      ? storeSession
+      : memorySession;
+  }
+  return storeSession || memorySession || null;
+};
+
 /** 處理群組股票訊息並建立、儲存及推送 Bot 回覆。 */
 export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
   let stockAiStatusStarted = false;
 
   try {
-    const activeSessionFromMemory = getRoomStockSession(roomId);
     let activeSessionFromStore = null;
-    if (!activeSessionFromMemory) {
-      try {
-        activeSessionFromStore = await loadStockRoomSessionFromStore(roomId);
-      } catch (error) {
-        logger.warn("讀取 LangGraph Store 會話失敗，改用記憶體會話", {
-          roomId,
-          error: error?.message,
-        });
+    let storeLoadFailed = false;
+    try {
+      activeSessionFromStore = await loadStockRoomSessionFromStore(roomId);
+      if (activeSessionFromStore) {
+        cacheRoomStockSession(roomId, activeSessionFromStore);
       }
+    } catch (error) {
+      storeLoadFailed = true;
+      logger.warn("讀取 LangGraph Store 會話失敗，改用記憶體快取", {
+        roomId,
+        error: error?.message,
+      });
     }
-    const activeSession = activeSessionFromMemory || activeSessionFromStore;
 
-    if (!shouldTriggerStockAi(content, roomId, Boolean(activeSession))) {
+    const activeSessionFromMemory = getRoomStockSession(roomId);
+    const activeSession = storeLoadFailed
+      ? activeSessionFromMemory
+      : resolveAuthoritativeSession({
+          storeSession: activeSessionFromStore,
+          memorySession: activeSessionFromMemory,
+        });
+
+    if (activeSession) {
+      cacheRoomStockSession(roomId, activeSession);
+    }
+
+    if (!shouldTriggerStockAi(content, Boolean(activeSession))) {
       return;
     }
 
@@ -312,8 +338,9 @@ export const triggerGroupStockAiReply = async ({ roomId, content, io }) => {
     if (freshSession) {
       try {
         await saveStockRoomSessionToStore(roomId, freshSession);
+        cacheRoomStockSession(roomId, freshSession);
       } catch (error) {
-        logger.warn("寫入 LangGraph Store 會話失敗，保留記憶體會話", {
+        logger.warn("寫入 LangGraph Store 會話失敗，暫用記憶體快取", {
           roomId,
           error: error?.message,
         });

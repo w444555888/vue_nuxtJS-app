@@ -41,9 +41,19 @@ const RESERVED_IDS = new Set(["__proto__", "constructor", "prototype"]);
 const STOCK_SESSION_TTL_MS = 15 * 60 * 1000;
 // 最多保留最近 4 組問答。
 const STOCK_SESSION_HISTORY_LIMIT = 4;
+// 單輪問答字串上限，避免快取與 store 膨脹。
+const STOCK_SESSION_TURN_MAX_LENGTH = 600;
+
+// L1 快取：同一程序內的聊天室股票會話熱資料。
+const roomSessionCache = new Map();
 
 // singleton promise：確保同一程序只初始化一次 memory runtime。
 let memoryRuntimePromise = null;
+
+const compactText = (value) => String(value || "")
+  .replace(/\s+/g, " ")
+  .trim()
+  .slice(0, STOCK_SESSION_TURN_MAX_LENGTH);
 
 /**
  * 建立 LangGraph checkpointer。
@@ -163,8 +173,8 @@ const normalizeRoomSession = (session) => {
   const history = Array.isArray(session.history)
     ? session.history
       .map((turn) => ({
-        question: String(turn?.question || "").trim(),
-        reply: String(turn?.reply || "").trim(),
+        question: compactText(turn?.question),
+        reply: compactText(turn?.reply),
       }))
       .filter((turn) => turn.question && turn.reply)
       .slice(-STOCK_SESSION_HISTORY_LIMIT)
@@ -179,6 +189,31 @@ const normalizeRoomSession = (session) => {
 
 // roomId 對應到單一 store key。
 const roomStoreKey = (roomId) => `room_${ensureSafeId(roomId, "unknown_room")}`;
+
+const clearRoomStockSessionCache = (roomId) => {
+  roomSessionCache.delete(roomStoreKey(roomId));
+};
+
+const cacheStockRoomSession = (roomId, session) => {
+  const normalized = normalizeRoomSession(session);
+  if (!normalized) {
+    clearRoomStockSessionCache(roomId);
+    return null;
+  }
+  roomSessionCache.set(roomStoreKey(roomId), normalized);
+  return normalized;
+};
+
+const getCachedStockRoomSession = (roomId) => {
+  const session = roomSessionCache.get(roomStoreKey(roomId)) || null;
+  if (!session) return null;
+  const updatedAtMs = Date.parse(session.updatedAt || "");
+  if (!Number.isFinite(updatedAtMs) || Date.now() - updatedAtMs > STOCK_SESSION_TTL_MS) {
+    clearRoomStockSessionCache(roomId);
+    return null;
+  }
+  return session;
+};
 
 /**
  * 建立/正規化 stock thread id。
@@ -205,12 +240,52 @@ const getRuntimeStore = async () => {
   return runtime.store || null;
 };
 
+// 相容匯出：原本由 conversation/session.js 提供的 L1 快取介面。
+export const clearRoomStockSession = (roomId) => {
+  clearRoomStockSessionCache(roomId);
+};
+
+// 相容匯出：將 L2 讀出的完整會話快照回填至 L1。
+export const cacheRoomStockSession = (roomId, session) => {
+  cacheStockRoomSession(roomId, session);
+};
+
+// 相容匯出：讀取 L1 快取會話。
+export const getRoomStockSession = (roomId) => getCachedStockRoomSession(roomId);
+
+// 相容匯出：更新 L1 快取會話。
+export const setRoomStockSession = (roomId, trackedSymbol, turn = null) => {
+  const previousSession = getCachedStockRoomSession(roomId);
+  const isSameSymbol = previousSession?.trackedSymbol === trackedSymbol;
+  const history = isSameSymbol && Array.isArray(previousSession?.history)
+    ? previousSession.history.slice(-STOCK_SESSION_HISTORY_LIMIT)
+    : [];
+
+  const question = compactText(turn?.question);
+  const reply = compactText(turn?.reply);
+  if (question && reply) history.push({ question, reply });
+
+  cacheStockRoomSession(roomId, {
+    trackedSymbol: trackedSymbol || null,
+    trackedSymbols: Array.isArray(turn?.symbols) && turn.symbols.length
+      ? [...new Set(turn.symbols)]
+      : isSameSymbol
+      ? previousSession?.trackedSymbols || [trackedSymbol]
+      : [trackedSymbol].filter(Boolean),
+    updatedAt: new Date().toISOString(),
+    history: history.slice(-STOCK_SESSION_HISTORY_LIMIT),
+  });
+};
+
 /**
  * 讀取房間股票會話：
  * - 無 store: 回傳 null
  * - 有值但過期: 清除後回傳 null
  */
 export const loadStockRoomSessionFromStore = async (roomId) => {
+  const cachedSession = getCachedStockRoomSession(roomId);
+  if (cachedSession) return cachedSession;
+
   const store = await getRuntimeStore();
   if (!store) return null;
   const item = await store.get(ROOM_SESSION_NAMESPACE, roomStoreKey(roomId));
@@ -221,6 +296,7 @@ export const loadStockRoomSessionFromStore = async (roomId) => {
     await clearStockRoomSessionFromStore(roomId);
     return null;
   }
+  cacheStockRoomSession(roomId, session);
   return session;
 };
 
@@ -228,10 +304,12 @@ export const loadStockRoomSessionFromStore = async (roomId) => {
  * 儲存房間股票會話（先 normalize 再 put）。
  */
 export const saveStockRoomSessionToStore = async (roomId, session) => {
-  const store = await getRuntimeStore();
-  if (!store) return;
   const value = normalizeRoomSession(session);
   if (!value) return;
+  cacheStockRoomSession(roomId, value);
+
+  const store = await getRuntimeStore();
+  if (!store) return;
   await store.put(ROOM_SESSION_NAMESPACE, roomStoreKey(roomId), value);
 };
 
@@ -240,6 +318,7 @@ export const saveStockRoomSessionToStore = async (roomId, session) => {
  * 優先呼叫 delete；若底層實作不支援 delete，回退為 put null。
  */
 export const clearStockRoomSessionFromStore = async (roomId) => {
+  clearRoomStockSessionCache(roomId);
   const store = await getRuntimeStore();
   if (!store) return;
   try {

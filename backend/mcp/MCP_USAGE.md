@@ -8,7 +8,7 @@
 -> `src/socket.js`
 -> `src/services/groupStockAi.js`（應用層協調、Bot帳號、資料庫、Socket推送）
 -> `src/ai/stock/conversation/trigger.js`（觸發股票 Agent）
--> `src/ai/stock/conversation/session.js`（房間 Session與追問脈絡）
+-> `src/ai/stock/memory/langgraphMemory.js`（房間 Session快取與L2 store）
 -> `src/ai/stock/response.js`（唯一回覆入口、文字／圖片輸出政策）
 -> `src/ai/stock/agent.js`（精簡主入口，建立每請求預算與 signal）
 -> `src/ai/stock/workflow/workflow.js`（固定 StateGraph＋具名節點，直線段使用官方 addSequence）
@@ -20,7 +20,7 @@
 
 ### 股票目錄導覽
 
-股票根目錄為 backend 下的 src/ai/stock，保留 [模組匯出](../src/ai/stock/index.js)、[統一回覆](../src/ai/stock/response.js) 與 [Agent 主入口](../src/ai/stock/agent.js)；五個功能資料夾為 `workflow/`（流程、計畫、護欄、執行與觀測）、`research/`（研究、委派與提示詞）、`charts/`（圖表與資料）、`conversation/`（意圖、觸發與 Session）及 `tools/`（工具介面，位置不變）。本文這五個資料夾的簡寫均相對於股票根目錄。建議先讀 [Agent 主入口](../src/ai/stock/agent.js)，再讀 [主工作流](../src/ai/stock/workflow/workflow.js)。
+股票根目錄為 backend 下的 src/ai/stock，保留 [模組匯出](../src/ai/stock/index.js)、[統一回覆](../src/ai/stock/response.js) 與 [Agent 主入口](../src/ai/stock/agent.js)；五個功能資料夾為 `workflow/`（流程、計畫、護欄、執行與觀測）、`research/`（研究、委派與提示詞）、`charts/`（圖表與資料）、`conversation/`（意圖與觸發）及 `tools/`（工具介面，位置不變），Session 快取與 L2 store 位於 `memory/langgraphMemory.js`。本文這五個資料夾的簡寫均相對於股票根目錄。建議先讀 [Agent 主入口](../src/ai/stock/agent.js)，再讀 [主工作流](../src/ai/stock/workflow/workflow.js)。
 
 ### K 線圖
 
@@ -93,7 +93,7 @@
 
 `groupStockAi.js` 是應用層協調器，不放置模型實作。它負責股票 Bot帳號、聊天室會員與訊息資料庫，以及 `receive_message`／`stock_ai_status` 即時推送。
 
-`src/ai/stock/conversation/intent.js` 集中管理股票意圖與 4 碼代號；`conversation/trigger.js` 管理觸發與結束／重置指令；`conversation/session.js` 管理 15 分鐘 Session與最近 4 輪問答摘要；`research/prompt.js` 管理共用規則與歷史 Prompt；[Agent 主入口](../src/ai/stock/agent.js) 負責進入流程，流程、研究、委派及串流觀測分別放在 `workflow/workflow.js`、`research/research.js`、`research/delegation.js`、`workflow/observability.js`。
+`src/ai/stock/conversation/intent.js` 集中管理股票意圖與 4 碼代號；`conversation/trigger.js` 管理觸發與結束／重置指令；`memory/langgraphMemory.js` 管理 15 分鐘 Session快取、最近 4 輪問答摘要與 L2 store；`research/prompt.js` 管理共用規則與歷史 Prompt；[Agent 主入口](../src/ai/stock/agent.js) 負責進入流程，流程、研究、委派及串流觀測分別放在 `workflow/workflow.js`、`research/research.js`、`research/delegation.js`、`workflow/observability.js`。
 
 `mcp/client.js` 以 `uvx finmind-mcp` 啟動官方 MCP，保留既有 FinMind Token映射與 stdio連線生命週期。
 

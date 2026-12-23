@@ -5,7 +5,7 @@ import {
   pivotFinancialRows, buildCashRows,
 } from "../src/ai/stock/charts/financialData.js";
 import { extractSymbols } from "../src/ai/stock/conversation/intent.js";
-import { clearRoomStockSession, getRoomStockSession, setRoomStockSession } from "../src/ai/stock/conversation/session.js";
+import { clearRoomStockSession, getRoomStockSession, setRoomStockSession } from "../src/ai/stock/memory/langgraphMemory.js";
 
 const calls = [];
 const uploads = [];
